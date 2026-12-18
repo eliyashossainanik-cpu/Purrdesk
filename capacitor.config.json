@@ -1,0 +1,16 @@
+{
+  "appId": "com.purrdesk.app",
+  "appName": "PurrDesk",
+  "webDir": "dist",
+  "backgroundColor": "#FBF6EE",
+  "android": {
+    "allowMixedContent": false,
+    "captureInput": true
+  },
+  "plugins": {
+    "SplashScreen": {
+      "backgroundColor": "#FBF6EE",
+      "launchAutoHide": true
+    }
+  }
+}

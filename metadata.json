@@ -1,0 +1,6 @@
+{
+  "name": "MokaTaps",
+  "description": "A cozy desktop cat companion, Pomodoro focus timer, ambient sound mixer, to-do list with sticky notes, and Focus Guard.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

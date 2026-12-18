@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <rect width="512" height="512" rx="112" fill="#FBF6EE"/>
+  <!-- Cute MokaTaps Black Cat -->
+  <g transform="translate(256, 266)">
+    <!-- Left ear -->
+    <path d="M-112 -28 L-122 -148 L-30 -78 Z" fill="#1F1D1C" stroke="#12100F" stroke-width="10" stroke-linejoin="round"/>
+    <path d="M-94 -46 L-100 -116 L-44 -74 Z" fill="#4B403D"/>
+    <!-- Right ear -->
+    <path d="M112 -28 L122 -148 L30 -78 Z" fill="#1F1D1C" stroke="#12100F" stroke-width="10" stroke-linejoin="round"/>
+    <path d="M94 -46 L100 -116 L44 -74 Z" fill="#4B403D"/>
+    <!-- Head -->
+    <ellipse cx="0" cy="14" rx="138" ry="110" fill="#1F1D1C" stroke="#12100F" stroke-width="10"/>
+    <!-- Big lime eyes -->
+    <ellipse cx="-54" cy="10" rx="34" ry="32" fill="#AEE844"/>
+    <ellipse cx="54" cy="10" rx="34" ry="32" fill="#AEE844"/>
+    <circle cx="-54" cy="10" r="15" fill="#141211"/>
+    <circle cx="54" cy="10" r="15" fill="#141211"/>
+    <circle cx="-62" cy="0" r="7" fill="#FFFFFF"/>
+    <circle cx="46" cy="0" r="7" fill="#FFFFFF"/>
+    <!-- Nose & mouth -->
+    <polygon points="-11,48 11,48 0,60" fill="#5A504C"/>
+    <path d="M-18 66 Q-9 75 0 61 Q9 75 18 66" fill="none" stroke="#8C817A" stroke-width="6" stroke-linecap="round"/>
+    <!-- Tiny coral collar accent -->
+    <path d="M-82 108 Q0 144 82 108" fill="none" stroke="#DF5D34" stroke-width="18" stroke-linecap="round"/>
+    <circle cx="0" cy="126" r="16" fill="#F4C54C" stroke="#8F6314" stroke-width="5"/>
+  </g>
+</svg>
