@@ -41,11 +41,11 @@ function buildZip(entries: ZipEntry[]): Blob {
     const lh = new Uint8Array(30 + nameBytes.length);
     const lv = new DataView(lh.buffer);
     lv.setUint32(0, 0x04034b50, true);
-    lv.setUint16(4, 20, true); // version needed
-    lv.setUint16(6, 0, true); // flags
-    lv.setUint16(8, 0, true); // compression: store (0)
-    lv.setUint16(10, 0, true); // mod time
-    lv.setUint16(12, 0x5421, true); // mod date
+    lv.setUint16(4, 20, true);
+    lv.setUint16(6, 0, true);
+    lv.setUint16(8, 0, true);
+    lv.setUint16(10, 0, true);
+    lv.setUint16(12, 0x5421, true);
     lv.setUint32(14, crc, true);
     lv.setUint32(18, data.length, true);
     lv.setUint32(22, data.length, true);
@@ -103,11 +103,15 @@ function buildZip(entries: ZipEntry[]): Blob {
   return new Blob(chunks, { type: 'application/zip' });
 }
 
-export function buildBrowserExtensionFiles(blockedSites: string[]): Record<string, string> {
+export function buildBrowserExtensionFiles(
+  blockedSites: string[],
+  includeIcon: boolean = false,
+): Record<string, string> {
   const cleanSites = Array.from(
     new Set(blockedSites.map((s) => normalizeDomain(s)).filter(Boolean)),
   );
 
+  // Use requestDomains for rock-solid subdomain matching across HTTP & HTTPS in Chrome MV3
   const rules = cleanSites.map((domain, index) => ({
     id: index + 1,
     priority: 1,
@@ -116,17 +120,26 @@ export function buildBrowserExtensionFiles(blockedSites: string[]): Record<strin
       redirect: { extensionPath: `/blocked.html?site=${encodeURIComponent(domain)}` },
     },
     condition: {
-      urlFilter: `||${domain}^`,
+      requestDomains: [domain],
       resourceTypes: ['main_frame'],
     },
   }));
 
-  const manifest = {
+  const manifest: Record<string, unknown> = {
     manifest_version: 3,
     name: 'PurrDesk Focus Blocker',
-    version: '1.0.0',
+    version: '1.1.0',
     description: 'Blocks distracting websites during focus sessions. Built by Eliyas Hossain Anik.',
-    permissions: ['declarativeNetRequest', 'storage'],
+    permissions: [
+      'declarativeNetRequest',
+      'declarativeNetRequestWithHostAccess',
+      'tabs',
+      'storage',
+    ],
+    host_permissions: ['<all_urls>'],
+    background: {
+      service_worker: 'background.js',
+    },
     declarative_net_request: {
       rule_resources: [
         {
@@ -136,11 +149,67 @@ export function buildBrowserExtensionFiles(blockedSites: string[]): Record<strin
         },
       ],
     },
+    web_accessible_resources: [
+      {
+        resources: ['blocked.html', 'blocked.js', ...(includeIcon ? ['icon128.png'] : [])],
+        matches: ['<all_urls>'],
+      },
+    ],
     action: {
       default_title: 'PurrDesk Focus Blocker',
       default_popup: 'popup.html',
+      ...(includeIcon ? { default_icon: { '128': 'icon128.png' } } : {}),
     },
+    ...(includeIcon ? { icons: { '128': 'icon128.png' } } : {}),
   };
+
+  // Service worker also catches SPA navigations and already-open tabs
+  const backgroundJs = `const DEFAULT_SITES = ${JSON.stringify(cleanSites)};
+
+async function getState() {
+  const res = await chrome.storage.local.get({ enabled: true, sites: DEFAULT_SITES });
+  return res;
+}
+
+function matchBlockedSite(urlStr, sites) {
+  try {
+    const u = new URL(urlStr);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
+    const host = u.hostname.toLowerCase().replace(/^www\\./, '');
+    return sites.find((s) => host === s || host.endsWith('.' + s)) || null;
+  } catch {
+    return null;
+  }
+}
+
+async function guardTab(tabId, url) {
+  if (!url) return;
+  const { enabled, sites } = await getState();
+  if (!enabled) return;
+  const hit = matchBlockedSite(url, sites);
+  if (hit) {
+    const dest = chrome.runtime.getURL('blocked.html?site=' + encodeURIComponent(hit));
+    chrome.tabs.update(tabId, { url: dest }).catch(() => {});
+  }
+}
+
+chrome.runtime.onInstalled.addListener(() => {
+  chrome.storage.local.set({ enabled: true, sites: DEFAULT_SITES });
+});
+
+chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+  const targetUrl = changeInfo.url || (changeInfo.status === 'loading' ? tab.url : '');
+  if (targetUrl) {
+    guardTab(tabId, targetUrl);
+  }
+});
+
+chrome.tabs.onActivated.addListener(async ({ tabId }) => {
+  try {
+    const tab = await chrome.tabs.get(tabId);
+    if (tab && tab.url) guardTab(tabId, tab.url);
+  } catch {}
+});`;
 
   const blockedHtml = `<!doctype html>
 <html lang="en">
@@ -151,7 +220,8 @@ export function buildBrowserExtensionFiles(blockedSites: string[]): Record<strin
   <style>
     body { margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center; font-family: system-ui, -apple-system, sans-serif; background:#FBF6EE; color:#2A2420; padding:24px; }
     .card { max-width:460px; width:100%; background:#fff; border:1px solid #E6DDD0; border-radius:24px; padding:32px; text-align:center; box-shadow:0 12px 32px rgba(42,36,32,0.08); }
-    .badge { display:inline-block; background:#FCEBE4; color:#DF5D34; font-weight:700; font-size:12px; padding:6px 12px; border-radius:999px; margin-bottom:16px; }
+    .logo { width:68px; height:68px; border-radius:18px; border:1px solid #E6DDD0; margin:0 auto 14px; display:block; object-fit:cover; }
+    .badge { display:inline-block; background:#FCEBE4; color:#DF5D34; font-weight:700; font-size:12px; padding:6px 12px; border-radius:999px; margin-bottom:14px; }
     h1 { font-size:28px; margin:0 0 10px; }
     p { color:#5C524B; font-size:15px; line-height:1.6; margin:0 0 22px; }
     .site { font-weight:700; color:#DF5D34; }
@@ -163,6 +233,7 @@ export function buildBrowserExtensionFiles(blockedSites: string[]): Record<strin
 </head>
 <body>
   <div class="card">
+    ${includeIcon ? '<img src="icon128.png" alt="PurrDesk" class="logo" />' : ''}
     <div class="badge">PurrDesk Focus Shield</div>
     <h1>Bap! Back to work.</h1>
     <p>PurrDesk swatted <span class="site" id="site">this site</span> shut so you can protect your focus session.</p>
@@ -177,8 +248,15 @@ export function buildBrowserExtensionFiles(blockedSites: string[]): Record<strin
 const site = params.get('site');
 if (site) document.getElementById('site').textContent = site;
 document.getElementById('backBtn').addEventListener('click', () => {
-  if (history.length > 1) history.back();
-  else window.close();
+  chrome.tabs.getCurrent((tab) => {
+    if (tab && tab.id) {
+      chrome.tabs.remove(tab.id).catch(() => window.close());
+    } else if (history.length > 1) {
+      history.back();
+    } else {
+      window.close();
+    }
+  });
 });`;
 
   const popupHtml = `<!doctype html>
@@ -186,65 +264,81 @@ document.getElementById('backBtn').addEventListener('click', () => {
 <head>
   <meta charset="UTF-8" />
   <style>
-    body { width:260px; margin:0; padding:16px; font-family:system-ui, sans-serif; background:#FBF6EE; color:#2A2420; }
-    h2 { font-size:16px; margin:0 0 6px; }
-    p { font-size:12px; color:#5C524B; margin:0 0 12px; line-height:1.45; }
-    ul { margin:0 0 12px; padding-left:18px; font-size:12px; color:#2A2420; }
+    body { width:270px; margin:0; padding:16px; font-family:system-ui, sans-serif; background:#FBF6EE; color:#2A2420; }
+    .head { display:flex; align-items:center; gap:10px; margin-bottom:8px; }
+    .head img { width:28px; height:28px; border-radius:8px; border:1px solid #E6DDD0; }
+    h2 { font-size:16px; margin:0; }
+    p { font-size:12px; color:#5C524B; margin:0 0 10px; line-height:1.45; }
+    ul { margin:0 0 12px; padding-left:18px; max-height:130px; overflow:auto; font-size:12px; color:#2A2420; }
     button { width:100%; padding:10px 12px; border:none; border-radius:10px; background:#DF5D34; color:#fff; font-weight:700; cursor:pointer; }
     button.off { background:#2A2420; }
+    .foot { margin-top:10px; font-size:11px; color:#7F746B; text-align:center; }
   </style>
 </head>
 <body>
-  <h2>PurrDesk Shield</h2>
+  <div class="head">
+    ${includeIcon ? '<img src="icon128.png" alt="" />' : ''}
+    <h2>PurrDesk Shield</h2>
+  </div>
   <p id="status">Active — blocking distracting sites.</p>
   <ul id="list"></ul>
   <button id="toggleBtn">Pause Blocker</button>
+  <div class="foot">by Eliyas Hossain Anik</div>
   <script src="popup.js"></script>
 </body>
 </html>`;
 
-  const popupJs = `const listEl = document.getElementById('list');
+  const popupJs = `const DEFAULT_SITES = ${JSON.stringify(cleanSites)};
+const listEl = document.getElementById('list');
 const statusEl = document.getElementById('status');
 const toggleBtn = document.getElementById('toggleBtn');
-const sites = ${JSON.stringify(cleanSites)};
-sites.forEach((s) => {
-  const li = document.createElement('li');
-  li.textContent = s;
-  listEl.appendChild(li);
-});
+
 async function refresh() {
-  const enabled = await chrome.declarativeNetRequest.getEnabledRulesets();
-  const isOn = enabled.includes('purrdesk_rules');
-  statusEl.textContent = isOn ? 'Active — blocking ' + sites.length + ' sites.' : 'Paused — sites allowed.';
-  toggleBtn.textContent = isOn ? 'Pause Blocker' : 'Resume Blocker';
-  toggleBtn.className = isOn ? '' : 'off';
+  const { enabled, sites } = await chrome.storage.local.get({ enabled: true, sites: DEFAULT_SITES });
+  listEl.innerHTML = '';
+  sites.forEach((s) => {
+    const li = document.createElement('li');
+    li.textContent = s;
+    listEl.appendChild(li);
+  });
+  statusEl.textContent = enabled
+    ? 'ON — blocking ' + sites.length + ' distracting sites.'
+    : 'PAUSED — sites are allowed right now.';
+  toggleBtn.textContent = enabled ? 'Pause Blocker' : 'Resume Blocker';
+  toggleBtn.className = enabled ? '' : 'off';
 }
+
 toggleBtn.addEventListener('click', async () => {
-  const enabled = await chrome.declarativeNetRequest.getEnabledRulesets();
-  const isOn = enabled.includes('purrdesk_rules');
-  await chrome.declarativeNetRequest.updateEnabledRulesets(
-    isOn ? { disableRulesetIds: ['purrdesk_rules'] } : { enableRulesetIds: ['purrdesk_rules'] },
-  );
+  const { enabled } = await chrome.storage.local.get({ enabled: true });
+  const next = !enabled;
+  await chrome.storage.local.set({ enabled: next });
+  try {
+    await chrome.declarativeNetRequest.updateEnabledRulesets(
+      next ? { enableRulesetIds: ['purrdesk_rules'] } : { disableRulesetIds: ['purrdesk_rules'] },
+    );
+  } catch {}
   refresh();
 });
+
 refresh();`;
 
-  const readme = `PurrDesk Browser Blocker (Chrome / Edge / Brave)
-=================================================
-1. Extract this ZIP folder anywhere on your PC.
-2. Open Chrome (or Edge/Brave) and go to: chrome://extensions
+  const readme = `PurrDesk Browser Blocker v1.1 (Chrome / Edge / Brave)
+=======================================================
+1. Extract this ZIP folder to a permanent folder on your PC (do NOT delete it).
+2. Open Chrome (or Edge / Brave) and go to: chrome://extensions
 3. Turn ON "Developer mode" (top right corner).
-4. Click "Load unpacked" and select this extracted folder.
-5. Done! These sites are now blocked:
+4. Click "Load unpacked" and pick the EXTRACTED folder containing manifest.json.
+5. Done! Open any of these sites to see PurrDesk block it immediately:
 ${cleanSites.map((s) => `   - ${s}`).join('\n')}
 
-Click the PurrDesk icon in your browser toolbar anytime to Pause or Resume!
+Note: If you had an older version loaded, click Remove on the old one first.
 Built by Eliyas Hossain Anik — https://eliyasha.netlify.app
 `;
 
   return {
     'manifest.json': JSON.stringify(manifest, null, 2),
     'rules.json': JSON.stringify(rules, null, 2),
+    'background.js': backgroundJs,
     'blocked.html': blockedHtml,
     'blocked.js': blockedJs,
     'popup.html': popupHtml,
@@ -254,22 +348,25 @@ Built by Eliyas Hossain Anik — https://eliyasha.netlify.app
 }
 
 export async function downloadBrowserExtensionZip(blockedSites: string[]): Promise<void> {
-  const files = buildBrowserExtensionFiles(blockedSites);
+  let iconBytes: Uint8Array | null = null;
+  try {
+    const res = await fetch('./pwa-192x192.png');
+    if (res.ok) {
+      iconBytes = new Uint8Array(await res.arrayBuffer());
+    }
+  } catch {
+    iconBytes = null;
+  }
+
+  const files = buildBrowserExtensionFiles(blockedSites, Boolean(iconBytes));
   const encoder = new TextEncoder();
   const entries: ZipEntry[] = Object.entries(files).map(([name, text]) => ({
     name,
     data: encoder.encode(text),
   }));
 
-  // Try bundling PurrDesk icon if available locally
-  try {
-    const res = await fetch('./pwa-192x192.png');
-    if (res.ok) {
-      const buf = new Uint8Array(await res.arrayBuffer());
-      entries.push({ name: 'icon128.png', data: buf });
-    }
-  } catch {
-    // optional icon
+  if (iconBytes) {
+    entries.push({ name: 'icon128.png', data: iconBytes });
   }
 
   const zipBlob = buildZip(entries);

@@ -6,6 +6,7 @@ import {
   Globe,
   Keyboard,
   Pause,
+  PenLine,
   Play,
   RotateCcw,
   ShieldAlert,
@@ -110,6 +111,8 @@ export function DeskView({
   const [browserOpen, setBrowserOpen] = useState(false);
   const [openSite, setOpenSite] = useState<string | null>(null);
   const [readerOpen, setReaderOpen] = useState(false);
+  const [journalOpen, setJournalOpen] = useState(false);
+  const [journalText, setJournalText] = useState('Deep work, one paw at a time.');
   const [lastBlockedMsg, setLastBlockedMsg] = useState<string | null>(null);
   const [typingFocused, setTypingFocused] = useState(false);
 
@@ -299,6 +302,53 @@ export function DeskView({
                 </div>
               )}
 
+              {/* Live Typing Buddy Scratchpad (Deep Work Journal) */}
+              {journalOpen && (
+                <div
+                  role="dialog"
+                  aria-label="Deep Work Journal typing buddy"
+                  className="absolute top-4 left-3 sm:left-6 z-30 w-[calc(100%-1.5rem)] max-w-[330px] rounded-xl bg-[#1E1D1B]/95 text-[#F6EFE6] backdrop-blur-md border border-white/15 shadow-2xl overflow-hidden"
+                >
+                  <div className="flex items-center justify-between px-3 py-2 bg-white/5 border-b border-white/10">
+                    <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-1" aria-hidden="true">
+                        <span className="w-2.5 h-2.5 rounded-full bg-[#FF5F57]" />
+                        <span className="w-2.5 h-2.5 rounded-full bg-[#FEBC2E]" />
+                        <span className="w-2.5 h-2.5 rounded-full bg-[#28C840]" />
+                      </div>
+                      <span className="text-[11px] font-semibold text-[#EAE0D5]">Deep Work Journal</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setJournalOpen(false)}
+                      aria-label="Close Deep Work Journal"
+                      className="p-1 rounded hover:bg-white/10 text-[#C8BEB3] cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <div className="p-3 space-y-2 text-left">
+                    <textarea
+                      value={journalText}
+                      onChange={(e) => setJournalText(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (!e.metaKey && !e.ctrlKey && !e.altKey && (e.key.length === 1 || e.key === ' ')) {
+                          onVirtualKeyPress(e.key);
+                        }
+                      }}
+                      rows={4}
+                      placeholder="Type here — your cat taps along privately..."
+                      aria-label="Deep Work Journal editor"
+                      className="w-full resize-none rounded-lg bg-transparent text-sm leading-relaxed text-[#F6EFE6] placeholder:text-[#8E8479] focus:outline-none"
+                    />
+                    <div className="flex items-center justify-between text-[10px] text-[#A89E93] border-t border-white/10 pt-1.5">
+                      <span>Paw taps along live</span>
+                      <span>Never saved or read</span>
+                    </div>
+                  </div>
+                </div>
+              )}
+
               {/* Focus Guard Interactive Mini Browser Window */}
               {browserOpen && (
                 <div
@@ -434,6 +484,7 @@ export function DeskView({
                 onClick={() => {
                   setBrowserOpen((v) => !v);
                   setReaderOpen(false);
+                  setJournalOpen(false);
                 }}
                 aria-label="Toggle Focus Guard browser"
                 className="flex flex-col items-center px-2.5 py-1 rounded-xl hover:bg-surface/80 transition-colors cursor-pointer"
@@ -444,8 +495,22 @@ export function DeskView({
               <button
                 type="button"
                 onClick={() => {
+                  setJournalOpen((v) => !v);
+                  setBrowserOpen(false);
+                  setReaderOpen(false);
+                }}
+                aria-label="Toggle Deep Work Journal"
+                className="flex flex-col items-center px-2.5 py-1 rounded-xl hover:bg-surface/80 transition-colors cursor-pointer"
+              >
+                <PenLine className="w-5 h-5 text-[#4A8258]" />
+                <span className="text-[10px] font-semibold text-ink">Journal</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
                   setReaderOpen((v) => !v);
                   setBrowserOpen(false);
+                  setJournalOpen(false);
                 }}
                 aria-label="Toggle study reader"
                 className="flex flex-col items-center px-2.5 py-1 rounded-xl hover:bg-surface/80 transition-colors cursor-pointer"

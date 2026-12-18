@@ -50,10 +50,10 @@ jobs:
               appId: "com.purrdesk.app",
               productName: "PurrDesk",
               directories: { output: "release" },
-              files: ["dist/**/*", "electron/**/*", "build/icon.ico", "package.json"],
+              files: ["dist/**/*", "electron/**/*", "resources/icon.ico", "package.json"],
               forceCodeSigning: false,
               win: {
-                icon: "build/icon.ico",
+                icon: "resources/icon.ico",
                 target: [
                   { target: "nsis", arch: ["x64"] },
                   { target: "portable", arch: ["x64"] }
@@ -62,9 +62,9 @@ jobs:
               nsis: {
                 oneClick: true,
                 allowToChangeInstallationDirectory: false,
-                installerIcon: "build/icon.ico",
-                uninstallerIcon: "build/icon.ico",
-                installerHeaderIcon: "build/icon.ico"
+                installerIcon: "resources/icon.ico",
+                uninstallerIcon: "resources/icon.ico",
+                installerHeaderIcon: "resources/icon.ico"
               }
             };
             fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2));
@@ -113,9 +113,9 @@ jobs:
           fi
           npx cap sync android
           for dir in mipmap-mdpi mipmap-hdpi mipmap-xhdpi mipmap-xxhdpi mipmap-xxxhdpi; do
-            if [ -d "build/android-icons/$dir" ]; then
+            if [ -d "resources/android-icons/$dir" ]; then
               mkdir -p "android/app/src/main/res/$dir"
-              cp -f "build/android-icons/$dir/"*.png "android/app/src/main/res/$dir/"
+              cp -f "resources/android-icons/$dir/"*.png "android/app/src/main/res/$dir/"
             fi
           done
           if [ -f "android/app/src/main/res/values/ic_launcher_background.xml" ]; then

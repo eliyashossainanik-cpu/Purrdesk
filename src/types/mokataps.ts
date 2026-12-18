@@ -195,6 +195,7 @@ export interface AppSettings {
   focusGuardEnabled: boolean;
   strictFocusGuard: boolean;
   osAppGuardEnabled: boolean;
+  onlySoundsDuringFocus: boolean;
   blockedSites: string[];
   blockedApps: string[];
   wallpaper: WallpaperId;

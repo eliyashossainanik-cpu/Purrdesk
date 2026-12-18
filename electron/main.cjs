@@ -114,7 +114,7 @@ function createWindow() {
     minWidth: 380,
     minHeight: 580,
     title: 'PurrDesk',
-    icon: path.join(__dirname, '..', 'build', 'icon.ico'),
+    icon: path.join(__dirname, '..', 'resources', 'icon.ico'),
     backgroundColor: '#FBF6EE',
     autoHideMenuBar: true,
     webPreferences: {

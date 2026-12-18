@@ -614,6 +614,18 @@ export function CatStage({
                   <NeckOverlay neck={style.neck} />
                   <GlassesOverlay glasses={style.glasses} />
                   <HatOverlay hat={style.hat} />
+
+                  {/* Cute patting paw indicator when user presses & holds */}
+                  {isPatting && (
+                    <g transform="translate(216, 76)" className="animate-paw-press">
+                      <circle cx="0" cy="0" r="13" fill="#FFFFFF" stroke="#2A2420" strokeWidth="2.2" />
+                      <ellipse cx="0" cy="3" rx="5" ry="4" fill="#2A2420" />
+                      <circle cx="-5" cy="-3" r="2.1" fill="#2A2420" />
+                      <circle cx="-1.5" cy="-6" r="2" fill="#2A2420" />
+                      <circle cx="2.5" cy="-5.8" r="2" fill="#2A2420" />
+                      <circle cx="5.5" cy="-2.6" r="2" fill="#2A2420" />
+                    </g>
+                  )}
                 </g>
               </g>
 

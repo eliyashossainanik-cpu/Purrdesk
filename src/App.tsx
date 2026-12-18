@@ -80,6 +80,8 @@ export default function App() {
           : defaults.settings.blockedApps,
         strictFocusGuard: loaded.settings?.strictFocusGuard ?? defaults.settings.strictFocusGuard,
         osAppGuardEnabled: loaded.settings?.osAppGuardEnabled ?? defaults.settings.osAppGuardEnabled,
+        onlySoundsDuringFocus:
+          loaded.settings?.onlySoundsDuringFocus ?? defaults.settings.onlySoundsDuringFocus,
         theme: loaded.settings?.theme ?? defaults.settings.theme,
       },
     };
@@ -205,10 +207,23 @@ export default function App() {
     });
   }, [showToast]);
 
-  // Sync ambient Web Audio mixer
+  // Sync ambient Web Audio mixer (optionally gated to active Focus sessions only)
   useEffect(() => {
-    audioEngine.syncAmbient(state.activeSounds, state.soundLevels, state.masterVolume);
-  }, [state.activeSounds, state.soundLevels, state.masterVolume]);
+    const shouldMuteForIdle =
+      state.settings.onlySoundsDuringFocus && !(timerRunning && state.timerMode === 'focus');
+    audioEngine.syncAmbient(
+      shouldMuteForIdle ? [] : state.activeSounds,
+      state.soundLevels,
+      state.masterVolume,
+    );
+  }, [
+    state.activeSounds,
+    state.soundLevels,
+    state.masterVolume,
+    state.settings.onlySoundsDuringFocus,
+    timerRunning,
+    state.timerMode,
+  ]);
 
   // Update browser tab title when timer runs
   useEffect(() => {
@@ -729,6 +744,15 @@ export default function App() {
             soundLevels={state.soundLevels}
             masterVolume={state.masterVolume}
             activeMixId={state.activeMixId}
+            keySound={state.settings.keySound}
+            onlyDuringFocus={state.settings.onlySoundsDuringFocus}
+            onSelectKeySound={(profile) => {
+              handleUpdateSettings({ keySound: profile });
+              if (profile !== 'off') {
+                audioEngine.playKeyTap(profile, state.settings.keySoundVolume);
+              }
+            }}
+            onToggleOnlyDuringFocus={(next) => handleUpdateSettings({ onlySoundsDuringFocus: next })}
             onToggleSound={handleToggleSound}
             onSetSoundLevel={handleSetSoundLevel}
             onApplyMix={handleApplyMix}
@@ -809,6 +833,7 @@ export default function App() {
           mode={state.settings.breakDisplay}
           style={state.style}
           secondsLeft={timerSeconds}
+          totalSeconds={state.timerDurationSec}
           running={timerRunning}
           onToggle={() => setTimerRunning((v) => !v)}
           onSkipToFocus={() => {

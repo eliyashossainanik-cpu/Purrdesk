@@ -486,6 +486,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   focusGuardEnabled: true,
   strictFocusGuard: false,
   osAppGuardEnabled: false,
+  onlySoundsDuringFocus: false,
   blockedSites: DEFAULT_BLOCKED_SITES,
   blockedApps: DEFAULT_BLOCKED_APPS,
   wallpaper: 'sunset-dunes',

@@ -3,6 +3,7 @@ import {
   CloudRain,
   Feather,
   Flame,
+  Keyboard,
   Sprout,
   Volume2,
   VolumeX,
@@ -11,7 +12,7 @@ import {
   Wind,
 } from 'lucide-react';
 import { SOUND_MIXES, SOUNDS } from '../data/catalog';
-import type { CatStyle, SoundId } from '../types/mokataps';
+import type { CatStyle, KeySoundProfile, SoundId } from '../types/mokataps';
 import { CatStage } from './CatStage';
 
 interface SoundsViewProps {
@@ -20,6 +21,10 @@ interface SoundsViewProps {
   soundLevels: Record<SoundId, number>;
   masterVolume: number;
   activeMixId: string | null;
+  keySound: KeySoundProfile;
+  onlyDuringFocus: boolean;
+  onSelectKeySound: (profile: KeySoundProfile) => void;
+  onToggleOnlyDuringFocus: (next: boolean) => void;
   onToggleSound: (id: SoundId) => void;
   onSetSoundLevel: (id: SoundId, level: number) => void;
   onApplyMix: (mixId: string) => void;
@@ -29,6 +34,14 @@ interface SoundsViewProps {
   timerRunning: boolean;
   onToggleTimer: () => void;
 }
+
+const KEYBOARD_PROFILES: { id: KeySoundProfile; label: string; desc: string }[] = [
+  { id: 'off', label: 'Off', desc: 'Silent desk' },
+  { id: 'creamy', label: 'Creamy', desc: 'Warm, velvety, rounded' },
+  { id: 'thocky', label: 'Thocky', desc: 'Deep, damped bottom-out' },
+  { id: 'clicky', label: 'Clicky', desc: 'Crisp mechanical snap' },
+  { id: 'soft', label: 'Soft', desc: 'Quiet late-night tap' },
+];
 
 function SoundIcon({ id, className }: { id: SoundId; className?: string }) {
   switch (id) {
@@ -60,6 +73,10 @@ export function SoundsView({
   soundLevels,
   masterVolume,
   activeMixId,
+  keySound,
+  onlyDuringFocus,
+  onSelectKeySound,
+  onToggleOnlyDuringFocus,
   onToggleSound,
   onSetSoundLevel,
   onApplyMix,
@@ -83,40 +100,82 @@ export function SoundsView({
   return (
     <div className="space-y-6">
       <div className="text-center max-w-2xl mx-auto">
-        <h1 className="font-display text-3xl sm:text-4xl font-semibold text-ink">
+        <h1 className="font-display text-2xl sm:text-4xl font-semibold text-ink">
           Rain on the window.{' '}
           <span className="text-accent">Cat on the desk.</span>
         </h1>
-        <p className="text-sm sm:text-base text-ink-soft mt-2">
-          Synthesized offline right in your browser with zero audio downloads or internet needed. Pick a mix or blend your own.
+        <p className="text-xs sm:text-base text-ink-soft mt-2">
+          Synthesized offline with zero internet needed. Choose your keyboard switch sound, pick a mix, or blend your own soundscape.
         </p>
       </div>
 
-      <div className="bg-soft rounded-3xl border border-warm p-6 sm:p-8 grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+      <div className="bg-soft rounded-3xl border border-warm p-4 sm:p-8 grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-8 items-start">
         <div className="lg:col-span-8 space-y-6">
-          {/* Now Playing header */}
-          <div className="flex flex-wrap items-center justify-between gap-3">
+          {/* KEYBOARD SOUNDS section */}
+          <div className="space-y-2.5">
+            <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-ink-muted">
+              <Keyboard className="w-3.5 h-3.5 text-accent" />
+              <span>Keyboard sounds</span>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+              {KEYBOARD_PROFILES.map((p) => {
+                const active = keySound === p.id;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => onSelectKeySound(p.id)}
+                    aria-pressed={active}
+                    className={`text-left px-3 py-2.5 rounded-xl border-2 transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-accent-soft border-accent text-ink'
+                        : 'bg-surface border-transparent hover:border-warm text-ink'
+                    }`}
+                  >
+                    <span className="block text-xs font-bold">{p.label}</span>
+                    <span className="block text-[10px] text-ink-muted leading-tight mt-0.5">
+                      {p.desc}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Now Playing header + Only during focus toggle */}
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-warm">
             <div>
               <p className="text-xs font-semibold text-ink-muted">Now playing</p>
-              <h2 className="font-display text-2xl font-semibold text-ink">
+              <h2 className="font-display text-xl sm:text-2xl font-semibold text-ink">
                 {nowPlayingLabel}
               </h2>
             </div>
-            {activeSounds.length > 0 && (
-              <button
-                type="button"
-                onClick={onStopAll}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-surface border border-warm text-xs font-semibold text-ink-soft hover:text-accent transition-colors cursor-pointer"
-              >
-                <VolumeX className="w-3.5 h-3.5" />
-                Mute all
-              </button>
-            )}
+            <div className="flex items-center gap-3">
+              <label className="flex items-center gap-2 text-xs font-semibold text-ink-soft cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={onlyDuringFocus}
+                  onChange={(e) => onToggleOnlyDuringFocus(e.target.checked)}
+                  className="w-4 h-4 accent-[var(--accent)]"
+                />
+                <span>Only during focus</span>
+              </label>
+              {activeSounds.length > 0 && (
+                <button
+                  type="button"
+                  onClick={onStopAll}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-surface border border-warm text-xs font-semibold text-ink-soft hover:text-accent transition-colors cursor-pointer"
+                >
+                  <VolumeX className="w-3.5 h-3.5" />
+                  Mute all
+                </button>
+              )}
+            </div>
           </div>
 
           {/* 6 One-Tap Mixes */}
           <div className="space-y-2.5">
-            <p className="text-xs font-semibold text-ink-muted">Mixes</p>
+            <p className="text-xs font-bold uppercase tracking-wide text-ink-muted">Mixes</p>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
               {SOUND_MIXES.map((mix) => {
                 const selected = activeMixId === mix.id && activeSounds.length > 0;
@@ -147,7 +206,7 @@ export function SoundsView({
 
           {/* 10 Individual Sound Channels */}
           <div className="space-y-2.5">
-            <p className="text-xs font-semibold text-ink-muted">All sounds</p>
+            <p className="text-xs font-bold uppercase tracking-wide text-ink-muted">All sounds</p>
             <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
               {SOUNDS.map((sound) => {
                 const active = activeSounds.includes(sound.id);
@@ -168,9 +227,7 @@ export function SoundsView({
                     >
                       <span
                         className={`w-10 h-10 rounded-full flex items-center justify-center transition-colors ${
-                          active
-                            ? 'bg-accent text-white'
-                            : 'bg-accent-soft text-accent'
+                          active ? 'bg-accent text-white' : 'bg-accent-soft text-accent'
                         }`}
                       >
                         <SoundIcon id={sound.id} className="w-4 h-4" />
@@ -248,9 +305,11 @@ export function SoundsView({
             compact
           />
           <p className="text-xs text-ink-muted text-center mt-2">
-            {activeSounds.length > 0
-              ? 'PurrDesk is happily listening along.'
-              : 'Tap any sound or mix to start listening.'}
+            {onlyDuringFocus && !timerRunning && activeSounds.length > 0
+              ? 'Waiting for Focus timer to start playing.'
+              : activeSounds.length > 0
+                ? 'PurrDesk is happily listening along.'
+                : 'Tap any sound or mix to start listening.'}
           </p>
         </div>
       </div>

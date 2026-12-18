@@ -46,12 +46,11 @@ export function StatsView({
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="font-display text-3xl sm:text-4xl font-semibold text-ink">
-          What you{' '}
-          <span className="text-accent">got done.</span>
+        <h1 className="font-display text-2xl sm:text-4xl font-semibold text-ink">
+          Your <span className="text-accent">stats.</span>
         </h1>
-        <p className="text-sm sm:text-base text-ink-soft mt-1.5">
-          Tap any day to see finished tasks and focus time. Your Focus Coach adapts locally using only on-device history.
+        <p className="text-xs sm:text-base text-ink-soft mt-1.5">
+          You&apos;re on a <span className="font-bold text-ink">{streakDays}-day streak</span>. Keep it going! Tap any day to see what you finished.
         </p>
       </div>
 
@@ -99,26 +98,34 @@ export function StatsView({
           </div>
 
           {/* 7-day interactive selector */}
-          <div className="grid grid-cols-7 gap-2">
+          <div className="grid grid-cols-7 gap-1.5 sm:gap-2">
             {weekStats.map((day) => {
               const selected = day.day === selectedDay;
+              const isToday = day.day === today;
               return (
                 <button
                   key={day.day}
                   type="button"
                   onClick={() => setSelectedDay(day.day)}
                   aria-pressed={selected}
-                  className={`flex flex-col items-center justify-center py-3 rounded-xl border transition-colors cursor-pointer ${
+                  className={`flex flex-col items-center justify-center py-2.5 sm:py-3 rounded-xl border transition-colors cursor-pointer ${
                     selected
-                      ? 'bg-accent border-accent text-white'
+                      ? 'bg-ink border-ink text-canvas'
                       : 'bg-canvas border-warm text-ink hover:bg-soft'
                   }`}
                 >
-                  <span className={`text-[11px] font-semibold ${selected ? 'text-white/90' : 'text-ink-muted'}`}>
+                  <span className={`text-[10px] sm:text-[11px] font-semibold ${selected ? 'opacity-80' : 'text-ink-muted'}`}>
                     {day.day}
                   </span>
-                  <span className="font-display text-lg font-semibold tabular-nums mt-0.5">
+                  <span className="font-display text-base sm:text-lg font-semibold tabular-nums mt-0.5">
                     {day.completedTasks.length > 0 ? day.completedTasks.length : '–'}
+                  </span>
+                  <span
+                    className={`text-[8px] font-bold tracking-wider uppercase mt-0.5 ${
+                      isToday ? (selected ? 'text-[#F4C54C]' : 'text-accent') : 'invisible'
+                    }`}
+                  >
+                    Today
                   </span>
                 </button>
               );
