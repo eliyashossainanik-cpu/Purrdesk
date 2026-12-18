@@ -42,7 +42,7 @@ jobs:
             pkg.name = "purrdesk";
             pkg.version = "1.0.0";
             pkg.main = "electron/main.cjs";
-            pkg.author = "PurrDesk";
+            pkg.author = "Eliyas Hossain Anik";
             pkg.description = "PurrDesk offline desktop cat and focus timer";
             // Web bundle in dist/ is fully static, so omit server-only runtime deps from the EXE
             pkg.dependencies = {};

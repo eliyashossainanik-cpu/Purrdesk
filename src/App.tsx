@@ -752,7 +752,21 @@ export default function App() {
       {/* Quiet Footer */}
       <footer className="border-t border-warm mt-8">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-5 flex flex-wrap items-center justify-between gap-3 text-xs text-ink-muted">
-          <span>Stay focused. PurrDesk keeps watch.</span>
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span>Stay focused. PurrDesk keeps watch.</span>
+            <span aria-hidden="true">·</span>
+            <span>
+              Developed by{' '}
+              <a
+                href="https://eliyasha.netlify.app"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-semibold text-ink hover:text-accent underline underline-offset-2 transition-colors"
+              >
+                Eliyas Hossain Anik
+              </a>
+            </span>
+          </div>
           <div className="flex items-center gap-4">
             <span>Works offline</span>
             <span aria-hidden="true">·</span>

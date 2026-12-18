@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Plus, RotateCcw, X } from 'lucide-react';
+import { ExternalLink, Plus, RotateCcw, X } from 'lucide-react';
 import { THEMES, WALLPAPERS } from '../data/catalog';
 import type { AppSettings, BreakDisplayMode, KeySoundProfile, ThemeId, WallpaperId } from '../types/mokataps';
 import { clampMinutes, normalizeDomain } from '../utils/logic';
@@ -319,6 +319,25 @@ export function SettingsView({
           </div>
         </section>
       </div>
+
+      {/* Developer / About */}
+      <section className="bg-surface rounded-2xl border border-warm p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h2 className="font-display text-lg font-semibold text-ink">About PurrDesk</h2>
+          <p className="text-sm text-ink-soft mt-0.5">
+            Developed by <span className="font-bold text-ink">Eliyas Hossain Anik</span>
+          </p>
+        </div>
+        <a
+          href="https://eliyasha.netlify.app"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-soft border border-warm text-xs font-semibold text-ink hover:border-accent hover:text-accent transition-colors whitespace-nowrap shrink-0"
+        >
+          <span>eliyasha.netlify.app</span>
+          <ExternalLink className="w-3.5 h-3.5" />
+        </a>
+      </section>
 
       {/* Reset local data */}
       <div className="flex items-center justify-between pt-2 border-t border-warm">
