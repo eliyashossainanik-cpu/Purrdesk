@@ -419,15 +419,43 @@ export const DEFAULT_BLOCKED_SITES = [
   'youtube.com',
   'tiktok.com',
   'instagram.com',
+  'facebook.com',
   'reddit.com',
   'x.com',
   'netflix.com',
 ];
 
+export const SITE_PRESETS = [
+  'youtube.com',
+  'tiktok.com',
+  'instagram.com',
+  'facebook.com',
+  'reddit.com',
+  'x.com',
+  'netflix.com',
+  'twitch.tv',
+];
+
+export const DEFAULT_BLOCKED_APPS = [
+  'discord',
+  'steam',
+  'telegram',
+  'whatsapp',
+];
+
+export const APP_PRESETS = [
+  { id: 'discord', label: 'Discord', process: 'discord.exe' },
+  { id: 'steam', label: 'Steam', process: 'steam.exe' },
+  { id: 'telegram', label: 'Telegram', process: 'telegram.exe' },
+  { id: 'whatsapp', label: 'WhatsApp', process: 'whatsapp.exe' },
+  { id: 'spotify', label: 'Spotify', process: 'spotify.exe' },
+  { id: 'roblox', label: 'Roblox', process: 'robloxplayerbeta.exe' },
+];
+
 export const SAMPLE_SITES = [
   { domain: 'youtube.com', title: 'YouTube', note: 'Video feed' },
   { domain: 'instagram.com', title: 'Instagram', note: 'Reels & stories' },
-  { domain: 'reddit.com', title: 'Reddit', note: 'Front page' },
+  { domain: 'facebook.com', title: 'Facebook', note: 'Social feed' },
   { domain: 'tiktok.com', title: 'TikTok', note: 'For You feed' },
   { domain: 'biology-notes.edu', title: 'Biology_Ch4.pdf', note: 'Study reading' },
   { domain: 'docs.local', title: 'Essay draft', note: 'Writing doc' },
@@ -456,7 +484,10 @@ export const DEFAULT_SETTINGS: AppSettings = {
   purrOnPat: true,
   showStickyNote: true,
   focusGuardEnabled: true,
+  strictFocusGuard: false,
+  osAppGuardEnabled: false,
   blockedSites: DEFAULT_BLOCKED_SITES,
+  blockedApps: DEFAULT_BLOCKED_APPS,
   wallpaper: 'sunset-dunes',
   theme: 'warm-cream',
 };
@@ -563,7 +594,12 @@ export function createDefaultState(): PersistedState {
     streakDays: 5,
     keystrokesToday: 142,
     tabsSwattedToday: 2,
-    settings: { ...DEFAULT_SETTINGS, blockedSites: [...DEFAULT_BLOCKED_SITES] },
+    swatLog: [],
+    settings: {
+      ...DEFAULT_SETTINGS,
+      blockedSites: [...DEFAULT_BLOCKED_SITES],
+      blockedApps: [...DEFAULT_BLOCKED_APPS],
+    },
     soundLevels: { ...DEFAULT_SOUND_LEVELS },
     activeSounds: [],
     masterVolume: 80,

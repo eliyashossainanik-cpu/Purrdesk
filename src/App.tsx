@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Coffee, Menu, Pause, Play, X } from 'lucide-react';
+import { BarChart3, Coffee, Home, Pause, Play, Settings as SettingsIcon, Shirt, Volume2 } from 'lucide-react';
 import { DeskView } from './components/DeskView';
 import { DressUpView } from './components/DressUpView';
 import { NapBreakOverlay } from './components/NapBreakOverlay';
@@ -40,12 +40,12 @@ import {
 
 const ML_STORAGE_KEY = 'purrdesk_ml_v1';
 
-const NAV_ITEMS: { id: AppTab; label: string }[] = [
-  { id: 'desk', label: 'Desk' },
-  { id: 'dress-up', label: 'Dress Up' },
-  { id: 'sounds', label: 'Sounds' },
-  { id: 'stats', label: 'Stats' },
-  { id: 'settings', label: 'Settings' },
+const NAV_ITEMS: { id: AppTab; label: string; icon: typeof Home }[] = [
+  { id: 'desk', label: 'Desk', icon: Home },
+  { id: 'dress-up', label: 'Dress Up', icon: Shirt },
+  { id: 'sounds', label: 'Sounds', icon: Volume2 },
+  { id: 'stats', label: 'Stats', icon: BarChart3 },
+  { id: 'settings', label: 'Settings', icon: SettingsIcon },
 ];
 
 const LEFT_KEYS = new Set('qwertasdfgzxcvb`12345'.split(''));
@@ -67,17 +67,26 @@ export default function App() {
     return {
       ...defaults,
       ...loaded,
+      swatLog: Array.isArray(loaded.swatLog) ? loaded.swatLog : [],
       style: { ...defaults.style, ...(loaded.style ?? {}) },
       settings: {
         ...defaults.settings,
         ...(loaded.settings ?? {}),
+        blockedSites: Array.isArray(loaded.settings?.blockedSites)
+          ? loaded.settings.blockedSites
+          : defaults.settings.blockedSites,
+        blockedApps: Array.isArray(loaded.settings?.blockedApps)
+          ? loaded.settings.blockedApps
+          : defaults.settings.blockedApps,
+        strictFocusGuard: loaded.settings?.strictFocusGuard ?? defaults.settings.strictFocusGuard,
+        osAppGuardEnabled: loaded.settings?.osAppGuardEnabled ?? defaults.settings.osAppGuardEnabled,
         theme: loaded.settings?.theme ?? defaults.settings.theme,
       },
     };
   });
   const [mlModel, setMlModel] = useState<FocusMlModel>(() => loadMlModel());
   const [activeTab, setActiveTab] = useState<AppTab>('desk');
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const isDesktopApp = Boolean(typeof window !== 'undefined' && window.purrdeskDesktop?.isDesktopApp);
 
   // Runtime timer state
   const [timerSeconds, setTimerSeconds] = useState<number>(() => state.timerDurationSec);
@@ -148,6 +157,53 @@ export default function App() {
       window.removeEventListener('offline', onOffline);
     };
   }, []);
+
+  // Sync Windows OS App Guard when running inside Electron desktop EXE
+  useEffect(() => {
+    const api = typeof window !== 'undefined' ? window.purrdeskDesktop : undefined;
+    if (!api) return;
+    const active =
+      timerRunning &&
+      state.timerMode === 'focus' &&
+      state.settings.focusGuardEnabled &&
+      state.settings.osAppGuardEnabled;
+    void api.setGuardState({
+      active,
+      strict: state.settings.strictFocusGuard,
+      apps: state.settings.blockedApps,
+    });
+  }, [
+    timerRunning,
+    state.timerMode,
+    state.settings.focusGuardEnabled,
+    state.settings.osAppGuardEnabled,
+    state.settings.strictFocusGuard,
+    state.settings.blockedApps,
+  ]);
+
+  useEffect(() => {
+    const api = typeof window !== 'undefined' ? window.purrdeskDesktop : undefined;
+    if (!api) return;
+    return api.onAppSwatted((appName) => {
+      setSwatDomain(appName);
+      setIsSwatting(true);
+      setSessionSwats((s) => s + 1);
+      audioEngine.playSwatBap();
+      setState((prev) => ({
+        ...prev,
+        tabsSwattedToday: prev.tabsSwattedToday + 1,
+        swatLog: [
+          { id: `swat-${Date.now()}-${appName}`, target: appName, kind: 'app' as const, at: Date.now() },
+          ...prev.swatLog.slice(0, 19),
+        ],
+      }));
+      showToast(`Bap! PurrDesk closed ${appName} to protect your focus.`);
+      window.setTimeout(() => {
+        setIsSwatting(false);
+        setSwatDomain(null);
+      }, 1200);
+    });
+  }, [showToast]);
 
   // Sync ambient Web Audio mixer
   useEffect(() => {
@@ -400,6 +456,10 @@ export default function App() {
         setState((prev) => ({
           ...prev,
           tabsSwattedToday: prev.tabsSwattedToday + 1,
+          swatLog: [
+            { id: `swat-${Date.now()}-${domain}`, target: domain, kind: 'site' as const, at: Date.now() },
+            ...prev.swatLog.slice(0, 19),
+          ],
         }));
         window.setTimeout(() => {
           setIsSwatting(false);
@@ -533,15 +593,15 @@ export default function App() {
             className="font-display text-xl font-bold tracking-tight text-ink whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-2"
           >
             <img
-              src="./icon.svg"
+              src="./icon.png"
               alt=""
-              className="w-7 h-7 rounded-lg"
+              className="w-8 h-8 rounded-lg border border-warm/70 shadow-xs object-cover"
               aria-hidden="true"
             />
             <span>PurrDesk</span>
           </button>
 
-          {/* Zone 2: 5 concise single-line nav links */}
+          {/* Zone 2: 5 concise single-line nav links (desktop) */}
           <nav
             aria-label="Main navigation"
             className="hidden md:flex items-center gap-7 text-sm font-semibold text-ink-soft"
@@ -588,48 +648,12 @@ export default function App() {
                 </>
               )}
             </button>
-
-            <button
-              type="button"
-              onClick={() => setMobileMenuOpen((v) => !v)}
-              aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
-              aria-expanded={mobileMenuOpen}
-              className="md:hidden p-2 rounded-xl text-ink hover:bg-deep cursor-pointer"
-            >
-              {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
-            </button>
           </div>
         </div>
-
-        {/* Mobile Dropdown Navigation */}
-        {mobileMenuOpen && (
-          <nav
-            aria-label="Mobile navigation"
-            className="md:hidden border-t border-warm bg-canvas px-4 py-3 flex flex-wrap gap-2"
-          >
-            {NAV_ITEMS.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => {
-                  setActiveTab(item.id);
-                  setMobileMenuOpen(false);
-                }}
-                className={`px-3.5 py-2 rounded-xl text-sm font-semibold transition-colors cursor-pointer ${
-                  activeTab === item.id
-                    ? 'bg-ink text-canvas'
-                    : 'bg-surface text-ink-soft border border-warm'
-                }`}
-              >
-                {item.label}
-              </button>
-            ))}
-          </nav>
-        )}
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-3.5 sm:px-6 pt-4 sm:pt-8 pb-6 md:pb-8">
         {activeTab === 'desk' && (
           <DeskView
             style={state.style}
@@ -740,7 +764,11 @@ export default function App() {
         {activeTab === 'settings' && (
           <SettingsView
             settings={state.settings}
+            swatLog={state.swatLog}
+            timerRunning={timerRunning && state.timerMode === 'focus'}
+            isDesktopApp={isDesktopApp}
             onUpdateSettings={handleUpdateSettings}
+            onClearSwatLog={() => setState((prev) => ({ ...prev, swatLog: [] }))}
             onResetAll={handleResetAll}
             onPreviewKeySound={(profile: KeySoundProfile) =>
               audioEngine.playKeyTap(profile, state.settings.keySoundVolume)
@@ -750,7 +778,7 @@ export default function App() {
       </main>
 
       {/* Quiet Footer */}
-      <footer className="border-t border-warm mt-8">
+      <footer className="border-t border-warm mt-4 md:mt-8 mb-20 md:mb-0">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-5 flex flex-wrap items-center justify-between gap-3 text-xs text-ink-muted">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <span>Stay focused. PurrDesk keeps watch.</span>
@@ -807,11 +835,40 @@ export default function App() {
       {toast && (
         <div
           role="status"
-          className="fixed bottom-4 right-4 z-50 rounded-xl bg-ink text-canvas px-4 py-2.5 text-xs font-semibold shadow-lg"
+          className="fixed bottom-20 md:bottom-4 right-4 z-50 rounded-xl bg-ink text-canvas px-4 py-2.5 text-xs font-semibold shadow-lg"
         >
           {toast}
         </div>
       )}
+
+      {/* Mobile Fixed Bottom Navigation Bar (1-thumb phone UX) */}
+      <nav
+        aria-label="Mobile navigation"
+        className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-canvas/95 backdrop-blur-md border-t border-warm px-1 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))]"
+      >
+        <div className="grid grid-cols-5 gap-0.5 max-w-md mx-auto">
+          {NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setActiveTab(item.id)}
+                aria-current={active ? 'page' : undefined}
+                className={`flex flex-col items-center justify-center gap-0.5 py-1.5 px-1 rounded-xl transition-colors cursor-pointer min-h-[46px] ${
+                  active ? 'text-accent bg-accent-soft/70' : 'text-ink-muted hover:text-ink'
+                }`}
+              >
+                <Icon className="w-4 h-4 shrink-0" />
+                <span className="text-[10px] font-bold leading-tight truncate max-w-full">
+                  {item.label}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
     </div>
   );
 }

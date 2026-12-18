@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   Coffee,
+  Download,
   FileText,
   Globe,
   Keyboard,
@@ -9,10 +10,12 @@ import {
   RotateCcw,
   ShieldAlert,
   ShieldCheck,
+  SlidersHorizontal,
   Volume2,
   X,
 } from 'lucide-react';
 import { SAMPLE_SITES, THEMES, WALLPAPERS, WALLPAPER_URL } from '../data/catalog';
+import { downloadBrowserExtensionZip } from '../utils/extensionBundle';
 import type {
   AppSettings,
   AppTab,
@@ -142,28 +145,28 @@ export function DeskView({
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-6">
       {/* Compact headline matching warm editorial voice */}
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+      <div className="flex flex-col md:flex-row md:items-end justify-between gap-3 sm:gap-4">
         <div>
-          <h1 className="font-display text-3xl sm:text-4xl font-semibold tracking-tight text-ink leading-tight">
+          <h1 className="font-display text-2xl sm:text-4xl font-semibold tracking-tight text-ink leading-tight">
             The cat that{' '}
             <span className="text-accent underline decoration-[#F4B45C] decoration-[3px] underline-offset-4">
               keeps you focused.
             </span>
           </h1>
-          <p className="text-sm sm:text-base text-ink-soft mt-2 max-w-2xl">
-            Type on your keyboard to tap along, hold the cat to pat it, click the clock to start focus, and test Focus Guard with distracting tabs.
+          <p className="text-xs sm:text-base text-ink-soft mt-1.5 sm:mt-2 max-w-2xl">
+            Type to tap along, hold the cat to pat it, tap the clock to start focus, and let Focus Shield swat distracting tabs &amp; apps.
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-4 text-xs text-ink-muted tabular-nums whitespace-nowrap shrink-0">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-[11px] sm:text-xs text-ink-muted tabular-nums shrink-0">
           <span>{keystrokesToday} taps today</span>
           <span aria-hidden="true">·</span>
           <span>{tabsSwattedToday} swatted</span>
           <span aria-hidden="true">·</span>
           <span>{flowState.label}</span>
-          <span aria-hidden="true">·</span>
-          <div className="flex items-center gap-1.5" role="group" aria-label="Quick theme switcher">
+          <span aria-hidden="true" className="hidden sm:inline">·</span>
+          <div className="flex items-center gap-2 sm:gap-1.5" role="group" aria-label="Quick theme switcher">
             {THEMES.map((t) => {
               const active = (settings.theme ?? 'warm-cream') === t.id;
               return (
@@ -174,8 +177,8 @@ export function DeskView({
                   aria-label={`Switch to ${t.name} theme`}
                   aria-pressed={active}
                   title={t.name}
-                  className={`w-4 h-4 rounded-full border transition-transform cursor-pointer ${
-                    active ? 'scale-125 border-ink ring-1 ring-ink/30' : 'border-black/20 hover:scale-110'
+                  className={`w-5 h-5 sm:w-4 sm:h-4 rounded-full border transition-transform cursor-pointer ${
+                    active ? 'scale-120 border-ink ring-1 ring-ink/30' : 'border-black/20 hover:scale-110'
                   }`}
                   style={{ background: `linear-gradient(135deg, ${t.canvas} 45%, ${t.accent} 45%)` }}
                 />
@@ -186,10 +189,10 @@ export function DeskView({
       </div>
 
       {/* Main 2-column workspace: Desktop Cat Stage + To-Do & Timer */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-stretch">
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 sm:gap-6 items-stretch">
         {/* Left: Interactive Desktop Window */}
         <div className="xl:col-span-8 flex flex-col gap-3">
-          <div className="relative rounded-2xl overflow-hidden border border-warm shadow-lg flex-1 min-h-[450px] sm:min-h-[490px] flex flex-col bg-[#E8C5A5]">
+          <div className="relative rounded-2xl overflow-hidden border border-warm shadow-lg flex-1 min-h-[340px] sm:min-h-[490px] flex flex-col bg-[#E8C5A5]">
             {/* Wallpaper Layer */}
             {isImageWallpaper ? (
               <img
@@ -221,7 +224,7 @@ export function DeskView({
             </div>
 
             {/* Desktop Stage Canvas */}
-            <div className="relative z-10 flex-1 flex items-end justify-center px-4 sm:px-8 pt-6 pb-20">
+            <div className="relative z-10 flex-1 flex items-end justify-center px-2 sm:px-8 pt-4 sm:pt-6 pb-16 sm:pb-20">
               {/* Desktop right-side icons */}
               <div className="hidden sm:flex flex-col gap-3.5 absolute top-5 right-5 z-20">
                 <button
@@ -323,13 +326,23 @@ export function DeskView({
                   </div>
 
                   <div className="p-3.5 space-y-3 text-left">
-                    <p className="text-xs text-ink-soft">
-                      {timerRunning && settings.focusGuardEnabled
-                        ? 'Focus is active. Click a distracting site below and watch PurrDesk swat it shut!'
-                        : settings.focusGuardEnabled
-                          ? 'Start the focus timer so PurrDesk swats distracting tabs automatically.'
-                          : 'Focus Guard is off in Settings.'}
-                    </p>
+                    <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-ink-soft">
+                      <span>
+                        {timerRunning && settings.focusGuardEnabled
+                          ? `Shield ON · ${settings.blockedSites.length} sites · ${settings.blockedApps.length} apps`
+                          : settings.focusGuardEnabled
+                            ? `Ready · ${settings.blockedSites.length} sites · ${settings.blockedApps.length} apps`
+                            : 'Focus Shield is off'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => onNavigate('settings')}
+                        className="inline-flex items-center gap-1 text-accent hover:underline cursor-pointer shrink-0"
+                      >
+                        <SlidersHorizontal className="w-3 h-3" />
+                        Edit
+                      </button>
+                    </div>
 
                     <div className="grid grid-cols-2 gap-1.5">
                       {SAMPLE_SITES.map((site) => {
@@ -365,6 +378,15 @@ export function DeskView({
                         Opened {openSite}
                       </div>
                     )}
+
+                    <button
+                      type="button"
+                      onClick={() => void downloadBrowserExtensionZip(settings.blockedSites)}
+                      className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-ink text-canvas text-xs font-semibold hover:bg-accent transition-colors cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      Download Chrome / Edge Blocker (.zip)
+                    </button>
                   </div>
                 </div>
               )}
@@ -453,18 +475,18 @@ export function DeskView({
           </div>
 
           {/* Interactive Focus Timer & Typing Play Bar */}
-          <div className="bg-surface rounded-2xl border border-warm px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-1 p-1 rounded-xl bg-soft">
+          <div className="bg-surface rounded-2xl border border-warm p-3 sm:px-4 sm:py-3.5 flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center justify-between gap-2.5 sm:gap-3">
+            <div className="grid grid-cols-3 sm:flex items-center gap-1 p-1 rounded-xl bg-soft">
               {([
                 { id: 'focus', label: 'Focus' },
-                { id: 'short-break', label: 'Short break' },
-                { id: 'long-break', label: 'Long break' },
+                { id: 'short-break', label: 'Short' },
+                { id: 'long-break', label: 'Long' },
               ] as const).map((m) => (
                 <button
                   key={m.id}
                   type="button"
                   onClick={() => onSetTimerMode(m.id)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                  className={`px-3 py-2 sm:py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                     timerMode === m.id
                       ? 'bg-surface text-ink shadow-xs'
                       : 'text-ink-soft hover:text-ink'
@@ -475,33 +497,37 @@ export function DeskView({
               ))}
             </div>
 
-            <div className="flex items-center gap-2">
-              {([15, 25, 45, 60] as const).map((mins) => (
+            <div className="flex flex-wrap items-center justify-between sm:justify-start gap-1.5 sm:gap-2">
+              <div className="flex items-center gap-1 sm:gap-1.5">
+                {([15, 25, 45, 60] as const).map((mins) => (
+                  <button
+                    key={mins}
+                    type="button"
+                    onClick={() => onSetMinutes(mins)}
+                    className="px-2.5 py-2 sm:py-1.5 rounded-lg text-xs font-mono-tabular font-semibold bg-canvas hover:bg-deep text-ink-soft transition-colors cursor-pointer"
+                  >
+                    {mins}m
+                  </button>
+                ))}
+              </div>
+              <div className="flex items-center gap-1.5">
                 <button
-                  key={mins}
                   type="button"
-                  onClick={() => onSetMinutes(mins)}
-                  className="px-2.5 py-1.5 rounded-lg text-xs font-mono-tabular font-semibold bg-canvas hover:bg-deep text-ink-soft transition-colors cursor-pointer"
+                  onClick={onToggleTimer}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-accent text-white text-xs font-semibold hover:bg-accent-hover transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
-                  {mins}m
+                  {timerRunning ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5 fill-current" />}
+                  {timerRunning ? 'Pause' : 'Start'}
                 </button>
-              ))}
-              <button
-                type="button"
-                onClick={onToggleTimer}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-accent text-white text-xs font-semibold hover:bg-accent-hover transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                {timerRunning ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5 fill-current" />}
-                {timerRunning ? 'Pause' : 'Start'}
-              </button>
-              <button
-                type="button"
-                onClick={onResetTimer}
-                aria-label="Reset timer"
-                className="p-2 rounded-xl bg-soft text-ink-soft hover:text-ink transition-colors cursor-pointer"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-              </button>
+                <button
+                  type="button"
+                  onClick={onResetTimer}
+                  aria-label="Reset timer"
+                  className="p-2 rounded-xl bg-soft text-ink-soft hover:text-ink transition-colors cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                </button>
+              </div>
             </div>
 
             <button
@@ -510,7 +536,7 @@ export function DeskView({
                 setTypingFocused(true);
                 onVirtualKeyPress('a');
               }}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-canvas border border-warm text-xs font-semibold text-ink-soft hover:text-ink transition-colors cursor-pointer"
+              className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-canvas border border-warm text-xs font-semibold text-ink-soft hover:text-ink transition-colors cursor-pointer"
             >
               <Keyboard className="w-3.5 h-3.5 text-accent" />
               {typingFocused ? 'Typing live — press any key' : 'Click here, then type to play'}

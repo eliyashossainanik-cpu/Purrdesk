@@ -33,7 +33,7 @@ jobs:
       - name: Install Electron & electron-builder in devDependencies
         run: npm install --save-dev --legacy-peer-deps electron electron-builder
 
-      - name: Configure Electron Builder metadata
+      - name: Configure Electron Builder metadata & custom PurrDesk icon
         shell: bash
         run: |
           node -e '
@@ -43,17 +43,17 @@ jobs:
             pkg.version = "1.0.0";
             pkg.main = "electron/main.cjs";
             pkg.author = "Eliyas Hossain Anik";
-            pkg.description = "PurrDesk offline desktop cat and focus timer";
+            pkg.description = "PurrDesk offline desktop cat, focus timer, and app blocker";
             // Web bundle in dist/ is fully static, so omit server-only runtime deps from the EXE
             pkg.dependencies = {};
             pkg.build = {
               appId: "com.purrdesk.app",
               productName: "PurrDesk",
               directories: { output: "release" },
-              files: ["dist/**/*", "electron/**/*", "package.json"],
+              files: ["dist/**/*", "electron/**/*", "build/icon.ico", "package.json"],
               forceCodeSigning: false,
               win: {
-                signAndEditExecutable: false,
+                icon: "build/icon.ico",
                 target: [
                   { target: "nsis", arch: ["x64"] },
                   { target: "portable", arch: ["x64"] }
@@ -61,7 +61,10 @@ jobs:
               },
               nsis: {
                 oneClick: true,
-                allowToChangeInstallationDirectory: false
+                allowToChangeInstallationDirectory: false,
+                installerIcon: "build/icon.ico",
+                uninstallerIcon: "build/icon.ico",
+                installerHeaderIcon: "build/icon.ico"
               }
             };
             fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2));
@@ -103,12 +106,26 @@ jobs:
       - name: Install Capacitor CLI & Android platform
         run: npm install --save-dev --legacy-peer-deps @capacitor/core @capacitor/android @capacitor/cli
 
-      - name: Generate Android project and sync assets
+      - name: Generate Android project and apply custom PurrDesk launcher icons
         run: |
           if [ ! -d "android" ]; then
             npx cap add android
           fi
           npx cap sync android
+          for dir in mipmap-mdpi mipmap-hdpi mipmap-xhdpi mipmap-xxhdpi mipmap-xxxhdpi; do
+            if [ -d "build/android-icons/$dir" ]; then
+              mkdir -p "android/app/src/main/res/$dir"
+              cp -f "build/android-icons/$dir/"*.png "android/app/src/main/res/$dir/"
+            fi
+          done
+          if [ -f "android/app/src/main/res/values/ic_launcher_background.xml" ]; then
+            cat > android/app/src/main/res/values/ic_launcher_background.xml << 'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <color name="ic_launcher_background">#F9F4EA</color>
+          </resources>
+          EOF
+          fi
 
       - name: Assemble debug APK
         run: |

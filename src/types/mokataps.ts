@@ -173,6 +173,13 @@ export interface ThemeSpec {
 
 export type BreakDisplayMode = 'basket-overlay' | 'corner';
 
+export interface SwatLogEntry {
+  id: string;
+  target: string;
+  kind: 'site' | 'app';
+  at: number;
+}
+
 export interface AppSettings {
   focusMinutes: number;
   shortBreakMinutes: number;
@@ -186,7 +193,10 @@ export interface AppSettings {
   purrOnPat: boolean;
   showStickyNote: boolean;
   focusGuardEnabled: boolean;
+  strictFocusGuard: boolean;
+  osAppGuardEnabled: boolean;
   blockedSites: string[];
+  blockedApps: string[];
   wallpaper: WallpaperId;
   theme: ThemeId;
 }
@@ -199,6 +209,7 @@ export interface PersistedState {
   streakDays: number;
   keystrokesToday: number;
   tabsSwattedToday: number;
+  swatLog: SwatLogEntry[];
   settings: AppSettings;
   soundLevels: Record<SoundId, number>;
   activeSounds: SoundId[];
