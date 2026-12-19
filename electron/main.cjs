@@ -1102,50 +1102,88 @@ ipcMain.handle('purrdesk:installUpdate', () => {
         : currentExe;
 
     // Pass paths strictly via environment variables (no string interpolation / zero quoting bugs)
-    const helperPath = path.join(updatesDir, 'purrdesk-apply-update.cmd');
-    const scriptLines = [
-      '@echo off',
-      'setlocal',
-      'timeout /t 2 /nobreak >nul',
-      'set /a TRIES=0',
-      ':waitloop',
-      'set /a TRIES+=1',
-      'tasklist /FI "IMAGENAME eq PurrDesk.exe" 2>nul | find /I "PurrDesk.exe" >nul',
-      'if not errorlevel 1 (',
-      '  if %TRIES% GEQ 12 taskkill /F /IM PurrDesk.exe >nul 2>&1',
-      '  if %TRIES% LSS 20 (',
-      '    timeout /t 1 /nobreak >nul',
-      '    goto waitloop',
-      '  )',
-      ')',
-      'if "%PD_PORTABLE%"=="1" (',
-      '  copy /Y "%PD_SRC%" "%PD_DEST%" >nul',
-      '  start "" "%PD_DEST%"',
-      ') else (',
-      '  start "" /wait "%PD_SRC%" /S',
-      '  timeout /t 1 /nobreak >nul',
-      '  if exist "%PD_LAUNCH%" start "" "%PD_LAUNCH%"',
-      ')',
-      'del "%~f0" >nul 2>&1',
+    // Use hidden PowerShell waiting on exact PID — avoids detached cmd.exe hanging on `find /I "PurrDesk.exe"`!
+    const oldCmdPath = path.join(updatesDir, 'purrdesk-apply-update.cmd');
+    const helperPath = path.join(updatesDir, 'purrdesk-apply-update.ps1');
+    const psLines = [
+      "$ErrorActionPreference = 'SilentlyContinue'",
+      '$pidVal = 0',
+      '[int]::TryParse($env:PD_PID, [ref]$pidVal) | Out-Null',
+      'if ($pidVal -gt 0) {',
+      '  $p = Get-Process -Id $pidVal -ErrorAction SilentlyContinue',
+      '  if ($p) {',
+      '    if (-not $p.WaitForExit(8000)) {',
+      '      Stop-Process -Id $pidVal -Force -ErrorAction SilentlyContinue',
+      '    }',
+      '  }',
+      '}',
+      'Start-Sleep -Milliseconds 700',
+      'foreach ($targetPath in @($env:PD_DEST, $env:PD_LAUNCH)) {',
+      '  if ($targetPath) {',
+      '    Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $targetPath } | Stop-Process -Force -ErrorAction SilentlyContinue',
+      '  }',
+      '}',
+      'Start-Sleep -Milliseconds 400',
+      "if ($env:PD_PORTABLE -eq '1') {",
+      '  for ($i = 0; $i -lt 6; $i++) {',
+      '    try {',
+      '      Copy-Item -LiteralPath $env:PD_SRC -Destination $env:PD_DEST -Force -ErrorAction Stop',
+      '      break',
+      '    } catch {',
+      '      Start-Sleep -Milliseconds 450',
+      '    }',
+      '  }',
+      '  if (Test-Path -LiteralPath $env:PD_DEST) {',
+      '    Start-Process -FilePath $env:PD_DEST',
+      '  }',
+      '} else {',
+      '  if (Test-Path -LiteralPath $env:PD_SRC) {',
+      "    Start-Process -FilePath $env:PD_SRC -ArgumentList '/S' -Wait",
+      '    Start-Sleep -Milliseconds 600',
+      '  }',
+      '  if ($env:PD_LAUNCH -and (Test-Path -LiteralPath $env:PD_LAUNCH)) {',
+      '    Start-Process -FilePath $env:PD_LAUNCH',
+      '  }',
+      '}',
+      'if ($env:PD_OLD_CMD -and (Test-Path -LiteralPath $env:PD_OLD_CMD)) {',
+      '  Remove-Item -LiteralPath $env:PD_OLD_CMD -Force -ErrorAction SilentlyContinue',
+      '}',
+      'Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue',
       '',
     ];
-    fs.writeFileSync(helperPath, scriptLines.join('\r\n'), 'utf8');
+    fs.writeFileSync(helperPath, psLines.join('\r\n'), 'utf8');
 
-    const child = spawn('cmd.exe', ['/d', '/c', helperPath], {
-      detached: true,
-      stdio: 'ignore',
-      windowsHide: true,
-      env: {
-        ...process.env,
-        PD_SRC: resolvedFile,
-        PD_DEST: isPortableRun ? portableTarget : resolvedFile,
-        PD_LAUNCH: launchAfter,
-        PD_PORTABLE: isPortableRun ? '1' : '0',
+    const child = spawn(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-WindowStyle',
+        'Hidden',
+        '-ExecutionPolicy',
+        'Bypass',
+        '-File',
+        helperPath,
+      ],
+      {
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: true,
+        env: {
+          ...process.env,
+          PD_PID: String(process.pid),
+          PD_SRC: resolvedFile,
+          PD_DEST: isPortableRun ? portableTarget : resolvedFile,
+          PD_LAUNCH: launchAfter,
+          PD_PORTABLE: isPortableRun ? '1' : '0',
+          PD_OLD_CMD: oldCmdPath,
+        },
       },
-    });
+    );
     child.unref();
 
     setTimeout(() => {
+      cleanupBackgroundHelpers();
       app.exit(0);
     }, 350);
     return { ok: true };
@@ -1278,12 +1316,23 @@ if (!gotSingleInstanceLock) {
   });
 }
 
-app.on('before-quit', () => {
-  isQuitting = true;
-  if (guardTimer) clearInterval(guardTimer);
-  if (fullscreenTimer) clearInterval(fullscreenTimer);
-  if (cursorTimer) clearInterval(cursorTimer);
-  if (updateTimer) clearInterval(updateTimer);
+function cleanupBackgroundHelpers() {
+  if (guardTimer) {
+    clearInterval(guardTimer);
+    guardTimer = null;
+  }
+  if (fullscreenTimer) {
+    clearInterval(fullscreenTimer);
+    fullscreenTimer = null;
+  }
+  if (cursorTimer) {
+    clearInterval(cursorTimer);
+    cursorTimer = null;
+  }
+  if (updateTimer) {
+    clearInterval(updateTimer);
+    updateTimer = null;
+  }
   if (swatHideTimer) {
     clearTimeout(swatHideTimer);
     swatHideTimer = null;
@@ -1304,7 +1353,13 @@ app.on('before-quit', () => {
     try {
       bridgeServer.close();
     } catch {}
+    bridgeServer = null;
   }
+}
+
+app.on('before-quit', () => {
+  isQuitting = true;
+  cleanupBackgroundHelpers();
 });
 
 app.on('window-all-closed', () => {
