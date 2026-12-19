@@ -196,6 +196,8 @@ export interface AppSettings {
   strictFocusGuard: boolean;
   osAppGuardEnabled: boolean;
   onlySoundsDuringFocus: boolean;
+  showDesktopPet: boolean;
+  autoCheckUpdates: boolean;
   blockedSites: string[];
   blockedApps: string[];
   wallpaper: WallpaperId;

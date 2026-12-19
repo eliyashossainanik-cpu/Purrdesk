@@ -292,3 +292,21 @@ input[type="range"].moka-slider::-moz-range-thumb {
     animation: none;
   }
 }
+
+/* Transparent floating desktop pet overlay mode (?mode=pet in Electron) */
+html[data-pet="true"],
+html[data-pet="true"] body {
+  background: transparent;
+  background-color: transparent;
+  margin: 0;
+  overflow: hidden;
+}
+
+.pet-drag-region {
+  -webkit-app-region: drag;
+}
+
+.pet-no-drag {
+  -webkit-app-region: no-drag;
+}
+

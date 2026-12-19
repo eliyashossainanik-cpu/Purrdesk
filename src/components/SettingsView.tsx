@@ -5,9 +5,12 @@ import {
   ExternalLink,
   Globe,
   Lock,
+  MonitorUp,
   Plus,
+  RefreshCw,
   RotateCcw,
   ShieldCheck,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
@@ -20,6 +23,7 @@ import type {
   ThemeId,
   WallpaperId,
 } from '../types/mokataps';
+import type { UpdateStatusPayload } from '../types/electron';
 import { downloadBrowserExtensionZip } from '../utils/extensionBundle';
 import { clampMinutes, normalizeDomain } from '../utils/logic';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -29,6 +33,10 @@ interface SettingsViewProps {
   swatLog: SwatLogEntry[];
   timerRunning: boolean;
   isDesktopApp: boolean;
+  updateStatus: UpdateStatusPayload;
+  onCheckUpdates: () => void;
+  onDownloadUpdate: () => void;
+  onInstallUpdate: () => void;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
   onClearSwatLog: () => void;
   onResetAll: () => void;
@@ -48,6 +56,10 @@ export function SettingsView({
   swatLog,
   timerRunning,
   isDesktopApp,
+  updateStatus,
+  onCheckUpdates,
+  onDownloadUpdate,
+  onInstallUpdate,
   onUpdateSettings,
   onClearSwatLog,
   onResetAll,
@@ -58,6 +70,7 @@ export function SettingsView({
   const [appDraft, setAppDraft] = useState('');
   const [resetConfirm, setResetConfirm] = useState(false);
   const [zipFeedback, setZipFeedback] = useState<string | null>(null);
+  const [petNote, setPetNote] = useState<string | null>(null);
 
   const isLocked = settings.strictFocusGuard && timerRunning;
 
@@ -109,8 +122,31 @@ export function SettingsView({
 
   const handleDownloadExtension = async () => {
     await downloadBrowserExtensionZip(settings.blockedSites);
-    setZipFeedback('Downloaded PurrDesk-Browser-Blocker.zip! Unzip & load in chrome://extensions.');
-    window.setTimeout(() => setZipFeedback(null), 5000);
+    setZipFeedback(
+      'Downloaded PurrDesk-Browser-Blocker-v2.zip! Remove the old extension first, then load this unpacked folder in chrome://extensions.',
+    );
+    window.setTimeout(() => setZipFeedback(null), 6500);
+  };
+
+  const handleShowPetNow = () => {
+    onUpdateSettings({ showDesktopPet: true });
+    if (isDesktopApp) {
+      void window.purrdeskDesktop?.setPetVisible(true);
+      setPetNote('Floating cat is now visible above your Windows desktop.');
+    } else {
+      setPetNote('Available inside the Windows PurrDesk.exe installer.');
+    }
+    window.setTimeout(() => setPetNote(null), 4000);
+  };
+
+  const handleTestSwat = () => {
+    if (isDesktopApp) {
+      void window.purrdeskDesktop?.triggerTestSwat('youtube.com');
+      setPetNote('Triggered a live paw-swat on your floating desktop cat!');
+    } else {
+      setPetNote('Live desktop paw-swat runs inside PurrDesk.exe on Windows.');
+    }
+    window.setTimeout(() => setPetNote(null), 4000);
   };
 
   return (
@@ -145,6 +181,170 @@ export function SettingsView({
           <PWAInstallButton />
         </div>
       </section>
+
+      {/* Auto-Update & Floating Desktop Cat Row */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
+        {/* Floating Desktop Cat Overlay */}
+        <section className="bg-surface rounded-2xl border border-warm p-4 sm:p-5 space-y-4">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-start gap-2.5">
+              <MonitorUp className="w-5 h-5 text-accent mt-0.5 shrink-0" />
+              <div>
+                <h2 className="font-display text-base sm:text-lg font-semibold text-ink">
+                  Floating Desktop Cat
+                </h2>
+                <p className="text-xs text-ink-soft mt-0.5 leading-snug">
+                  When you minimize or close <span className="font-mono-tabular">PurrDesk.exe</span>, your cat floats transparently on top of your Windows screen and swats blocked tabs live.
+                </p>
+              </div>
+            </div>
+            <label className="flex items-center gap-2 text-xs font-semibold text-ink cursor-pointer shrink-0">
+              <input
+                type="checkbox"
+                checked={settings.showDesktopPet}
+                onChange={(e) => {
+                  const next = e.target.checked;
+                  onUpdateSettings({ showDesktopPet: next });
+                  if (isDesktopApp) void window.purrdeskDesktop?.setPetVisible(next);
+                }}
+                className="w-4 h-4 accent-[var(--accent)]"
+              />
+              On
+            </label>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={handleShowPetNow}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-ink text-canvas text-xs font-semibold hover:bg-accent transition-colors cursor-pointer"
+            >
+              <MonitorUp className="w-3.5 h-3.5" />
+              Show cat on screen now
+            </button>
+            <button
+              type="button"
+              onClick={handleTestSwat}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-soft border border-warm text-xs font-semibold text-ink hover:border-accent transition-colors cursor-pointer"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-accent" />
+              Test paw swat
+            </button>
+          </div>
+          {petNote && (
+            <p className="text-xs font-semibold text-accent" role="status">
+              {petNote}
+            </p>
+          )}
+        </section>
+
+        {/* Automatic App Updates */}
+        <section className="bg-surface rounded-2xl border border-warm p-4 sm:p-5 space-y-4">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-start gap-2.5">
+              <RefreshCw
+                className={`w-5 h-5 text-accent mt-0.5 shrink-0 ${
+                  updateStatus.phase === 'checking' || updateStatus.phase === 'downloading'
+                    ? 'animate-spin'
+                    : ''
+                }`}
+              />
+              <div>
+                <h2 className="font-display text-base sm:text-lg font-semibold text-ink">
+                  Auto Updates{' '}
+                  <span className="font-mono-tabular text-xs font-semibold text-ink-muted ml-1">
+                    v{updateStatus.currentVersion}
+                  </span>
+                </h2>
+                <p className="text-xs text-ink-soft mt-0.5 leading-snug">
+                  {isDesktopApp
+                    ? 'Checks GitHub Releases automatically, downloads new Windows updates in the background, and installs in one click.'
+                    : 'Auto-downloading in-app updates work automatically inside the Windows PurrDesk.exe installer (Web updates itself automatically).'}
+                </p>
+              </div>
+            </div>
+            <label className="flex items-center gap-2 text-xs font-semibold text-ink cursor-pointer shrink-0">
+              <input
+                type="checkbox"
+                checked={settings.autoCheckUpdates}
+                onChange={(e) => onUpdateSettings({ autoCheckUpdates: e.target.checked })}
+                className="w-4 h-4 accent-[var(--accent)]"
+              />
+              Auto
+            </label>
+          </div>
+
+          {updateStatus.phase === 'downloading' && (
+            <div className="space-y-1.5">
+              <div className="flex justify-between text-[11px] font-semibold text-ink-soft">
+                <span>Downloading PurrDesk v{updateStatus.latestVersion}…</span>
+                <span className="font-mono-tabular">{updateStatus.progress ?? 0}%</span>
+              </div>
+              <div className="h-2 w-full rounded-full bg-soft overflow-hidden">
+                <div
+                  className="h-full bg-accent transition-all duration-300"
+                  style={{ width: `${Math.min(100, Math.max(2, updateStatus.progress ?? 0))}%` }}
+                />
+              </div>
+            </div>
+          )}
+
+          {updateStatus.message && (
+            <p
+              className={`text-xs font-semibold ${
+                updateStatus.phase === 'error'
+                  ? 'text-accent'
+                  : updateStatus.phase === 'downloaded' || updateStatus.phase === 'up-to-date'
+                    ? 'text-ink'
+                    : 'text-ink-soft'
+              }`}
+              role="status"
+            >
+              {updateStatus.message}
+            </p>
+          )}
+
+          <div className="flex flex-wrap gap-2">
+            {updateStatus.phase === 'downloaded' ? (
+              <button
+                type="button"
+                onClick={onInstallUpdate}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-accent text-white text-xs font-semibold hover:opacity-90 transition-opacity cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Restart &amp; Install v{updateStatus.latestVersion}
+              </button>
+            ) : updateStatus.phase === 'available' ? (
+              <button
+                type="button"
+                onClick={onDownloadUpdate}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-accent text-white text-xs font-semibold cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Download v{updateStatus.latestVersion}
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={!isDesktopApp || updateStatus.phase === 'checking' || updateStatus.phase === 'downloading'}
+                onClick={onCheckUpdates}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-ink text-canvas text-xs font-semibold hover:bg-accent transition-colors cursor-pointer disabled:opacity-50"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                {updateStatus.phase === 'checking' ? 'Checking…' : 'Check for updates'}
+              </button>
+            )}
+            <a
+              href="https://github.com/eliyashossainanik-cpu/Purrdesk/releases"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-soft border border-warm text-xs font-semibold text-ink hover:border-accent transition-colors"
+            >
+              <span>Releases</span>
+              <ExternalLink className="w-3 h-3" />
+            </a>
+          </div>
+        </section>
+      </div>
 
       {/* Theme Picker Card */}
       <section className="bg-surface rounded-2xl border border-warm p-4 sm:p-5 space-y-4">
@@ -432,10 +632,10 @@ export function SettingsView({
         <div className="rounded-xl bg-soft/70 border border-warm p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="space-y-0.5">
             <h3 className="font-display text-sm font-semibold text-ink">
-              Real Browser Blocker Extension (Chrome / Edge / Brave)
+              Focus-Only Browser Blocker Extension v2.0 (Chrome / Edge / Brave)
             </h3>
             <p className="text-xs text-ink-soft leading-snug">
-              Generates a ready-to-load Manifest V3 extension synced with your {settings.blockedSites.length} blocked sites. Unzip → open <span className="font-mono-tabular">chrome://extensions</span> → Developer mode → Load unpacked.
+              Connects locally to <span className="font-mono-tabular">127.0.0.1:47321</span> (zero internet) and <strong>ONLY blocks your {settings.blockedSites.length} sites while the Focus timer is running</strong>. When paused, on break, or closed, all websites work normally. Opening a blocked site triggers the floating cat paw swat!
             </p>
           </div>
           <button
@@ -444,7 +644,7 @@ export function SettingsView({
             className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-ink text-canvas text-xs font-semibold hover:bg-accent transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
-            Download Extension (.zip)
+            Download Extension v2 (.zip)
           </button>
         </div>
 

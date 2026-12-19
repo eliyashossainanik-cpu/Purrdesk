@@ -37,7 +37,6 @@ function buildZip(entries: ZipEntry[]): Blob {
     const data = entry.data;
     const crc = crc32(data);
 
-    // Local file header (30 bytes + filename)
     const lh = new Uint8Array(30 + nameBytes.length);
     const lv = new DataView(lh.buffer);
     lv.setUint32(0, 0x04034b50, true);
@@ -52,10 +51,8 @@ function buildZip(entries: ZipEntry[]): Blob {
     lv.setUint16(26, nameBytes.length, true);
     lv.setUint16(28, 0, true);
     lh.set(nameBytes, 30);
-
     localParts.push(lh, data);
 
-    // Central directory header (46 bytes + filename)
     const ch = new Uint8Array(46 + nameBytes.length);
     const cv = new DataView(ch.buffer);
     cv.setUint32(0, 0x02014b50, true);
@@ -76,8 +73,8 @@ function buildZip(entries: ZipEntry[]): Blob {
     cv.setUint32(38, 0, true);
     cv.setUint32(42, offset, true);
     ch.set(nameBytes, 46);
-
     centralParts.push(ch);
+
     offset += lh.length + data.length;
   }
 
@@ -111,43 +108,23 @@ export function buildBrowserExtensionFiles(
     new Set(blockedSites.map((s) => normalizeDomain(s)).filter(Boolean)),
   );
 
-  // Use requestDomains for rock-solid subdomain matching across HTTP & HTTPS in Chrome MV3
-  const rules = cleanSites.map((domain, index) => ({
-    id: index + 1,
-    priority: 1,
-    action: {
-      type: 'redirect',
-      redirect: { extensionPath: `/blocked.html?site=${encodeURIComponent(domain)}` },
-    },
-    condition: {
-      requestDomains: [domain],
-      resourceTypes: ['main_frame'],
-    },
-  }));
-
+  // Dynamic rules are synced STRICTLY during active Focus sessions via 127.0.0.1:47321
   const manifest: Record<string, unknown> = {
     manifest_version: 3,
     name: 'PurrDesk Focus Blocker',
-    version: '1.1.0',
-    description: 'Blocks distracting websites during focus sessions. Built by Eliyas Hossain Anik.',
+    version: '2.0.0',
+    description:
+      'Focus-only website blocker synced live with the PurrDesk desktop app (127.0.0.1). Built by Eliyas Hossain Anik.',
     permissions: [
       'declarativeNetRequest',
       'declarativeNetRequestWithHostAccess',
       'tabs',
       'storage',
+      'alarms',
     ],
-    host_permissions: ['<all_urls>'],
+    host_permissions: ['<all_urls>', 'http://127.0.0.1/*'],
     background: {
       service_worker: 'background.js',
-    },
-    declarative_net_request: {
-      rule_resources: [
-        {
-          id: 'purrdesk_rules',
-          enabled: true,
-          path: 'rules.json',
-        },
-      ],
     },
     web_accessible_resources: [
       {
@@ -163,15 +140,16 @@ export function buildBrowserExtensionFiles(
     ...(includeIcon ? { icons: { '128': 'icon128.png' } } : {}),
   };
 
-  // Service worker also catches SPA navigations and already-open tabs
-  const backgroundJs = `const DEFAULT_SITES = ${JSON.stringify(cleanSites)};
+  // Service worker polls local PurrDesk.exe (127.0.0.1:47321/status) — ONLY blocks when Focus is ACTIVE!
+  const backgroundJs = `const BRIDGE = 'http://127.0.0.1:47321';
+const FALLBACK_SITES = ${JSON.stringify(cleanSites)};
+const lastNotify = new Map();
 
-async function getState() {
-  const res = await chrome.storage.local.get({ enabled: true, sites: DEFAULT_SITES });
-  return res;
+function normalize(domain) {
+  return String(domain || '').trim().toLowerCase().replace(/^https?:\\/\\//, '').replace(/^www\\./, '').split('/')[0];
 }
 
-function matchBlockedSite(urlStr, sites) {
+function matchBlocked(urlStr, sites) {
   try {
     const u = new URL(urlStr);
     if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
@@ -182,26 +160,111 @@ function matchBlockedSite(urlStr, sites) {
   }
 }
 
+async function applyRules(active, sites) {
+  const existing = await chrome.declarativeNetRequest.getDynamicRules();
+  const removeRuleIds = existing.map((r) => r.id);
+  const addRules = active
+    ? sites.map((domain, idx) => ({
+        id: idx + 1,
+        priority: 1,
+        action: {
+          type: 'redirect',
+          redirect: { extensionPath: '/blocked.html?site=' + encodeURIComponent(domain) },
+        },
+        condition: {
+          requestDomains: [domain],
+          resourceTypes: ['main_frame'],
+        },
+      }))
+    : [];
+
+  await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds, addRules });
+}
+
+async function reportSwat(domain) {
+  const now = Date.now();
+  const prev = lastNotify.get(domain) || 0;
+  if (now - prev < 2000) return;
+  lastNotify.set(domain, now);
+  try {
+    await fetch(BRIDGE + '/swat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ site: domain }),
+    });
+  } catch {}
+}
+
+async function syncWithDesktop() {
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 900);
+    const res = await fetch(BRIDGE + '/status', { signal: controller.signal });
+    clearTimeout(timer);
+    if (!res.ok) throw new Error('bad status');
+    const data = await res.json();
+    const sites = Array.isArray(data.sites) && data.sites.length > 0
+      ? Array.from(new Set(data.sites.map(normalize).filter(Boolean)))
+      : FALLBACK_SITES;
+    const active = Boolean(data.active);
+
+    await chrome.storage.local.set({
+      connected: true,
+      active,
+      mode: data.mode || 'focus',
+      secondsLeft: Number(data.secondsLeft || 0),
+      sites,
+    });
+    await applyRules(active, sites);
+    return { connected: true, active, sites };
+  } catch {
+    // When PurrDesk desktop app is NOT running or not in Focus, DO NOT block anything!
+    await chrome.storage.local.set({
+      connected: false,
+      active: false,
+      mode: 'idle',
+      secondsLeft: 0,
+      sites: FALLBACK_SITES,
+    });
+    await applyRules(false, []);
+    return { connected: false, active: false, sites: FALLBACK_SITES };
+  }
+}
+
 async function guardTab(tabId, url) {
   if (!url) return;
-  const { enabled, sites } = await getState();
-  if (!enabled) return;
-  const hit = matchBlockedSite(url, sites);
+  const state = await syncWithDesktop();
+  if (!state.active) return;
+  const hit = matchBlocked(url, state.sites);
   if (hit) {
+    await reportSwat(hit);
     const dest = chrome.runtime.getURL('blocked.html?site=' + encodeURIComponent(hit));
     chrome.tabs.update(tabId, { url: dest }).catch(() => {});
   }
 }
 
 chrome.runtime.onInstalled.addListener(() => {
-  chrome.storage.local.set({ enabled: true, sites: DEFAULT_SITES });
+  syncWithDesktop();
+  chrome.alarms.create('purrdesk-sync', { periodInMinutes: 0.25 });
 });
+
+chrome.runtime.onStartup.addListener(() => {
+  syncWithDesktop();
+  chrome.alarms.create('purrdesk-sync', { periodInMinutes: 0.25 });
+});
+
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === 'purrdesk-sync') syncWithDesktop();
+});
+
+// Fast 1.5s sync pulse while service worker is awake
+setInterval(() => {
+  syncWithDesktop();
+}, 1500);
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   const targetUrl = changeInfo.url || (changeInfo.status === 'loading' ? tab.url : '');
-  if (targetUrl) {
-    guardTab(tabId, targetUrl);
-  }
+  if (targetUrl) guardTab(tabId, targetUrl);
 });
 
 chrome.tabs.onActivated.addListener(async ({ tabId }) => {
@@ -209,6 +272,13 @@ chrome.tabs.onActivated.addListener(async ({ tabId }) => {
     const tab = await chrome.tabs.get(tabId);
     if (tab && tab.url) guardTab(tabId, tab.url);
   } catch {}
+});
+
+chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  if (msg && msg.type === 'sync-now') {
+    syncWithDesktop().then((s) => sendResponse(s));
+    return true;
+  }
 });`;
 
   const blockedHtml = `<!doctype html>
@@ -220,7 +290,7 @@ chrome.tabs.onActivated.addListener(async ({ tabId }) => {
   <style>
     body { margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center; font-family: system-ui, -apple-system, sans-serif; background:#FBF6EE; color:#2A2420; padding:24px; }
     .card { max-width:460px; width:100%; background:#fff; border:1px solid #E6DDD0; border-radius:24px; padding:32px; text-align:center; box-shadow:0 12px 32px rgba(42,36,32,0.08); }
-    .logo { width:68px; height:68px; border-radius:18px; border:1px solid #E6DDD0; margin:0 auto 14px; display:block; object-fit:cover; }
+    .logo { width:72px; height:72px; border-radius:18px; border:1px solid #E6DDD0; margin:0 auto 14px; display:block; object-fit:cover; }
     .badge { display:inline-block; background:#FCEBE4; color:#DF5D34; font-weight:700; font-size:12px; padding:6px 12px; border-radius:999px; margin-bottom:14px; }
     h1 { font-size:28px; margin:0 0 10px; }
     p { color:#5C524B; font-size:15px; line-height:1.6; margin:0 0 22px; }
@@ -236,7 +306,7 @@ chrome.tabs.onActivated.addListener(async ({ tabId }) => {
     ${includeIcon ? '<img src="icon128.png" alt="PurrDesk" class="logo" />' : ''}
     <div class="badge">PurrDesk Focus Shield</div>
     <h1>Bap! Back to work.</h1>
-    <p>PurrDesk swatted <span class="site" id="site">this site</span> shut so you can protect your focus session.</p>
+    <p>PurrDesk swatted <span class="site" id="site">this site</span> shut while your Focus timer is running.</p>
     <button id="backBtn">Close distracted tab</button>
     <div class="credit">PurrDesk by <a href="https://eliyasha.netlify.app" target="_blank" rel="noreferrer">Eliyas Hossain Anik</a></div>
   </div>
@@ -264,80 +334,100 @@ document.getElementById('backBtn').addEventListener('click', () => {
 <head>
   <meta charset="UTF-8" />
   <style>
-    body { width:270px; margin:0; padding:16px; font-family:system-ui, sans-serif; background:#FBF6EE; color:#2A2420; }
-    .head { display:flex; align-items:center; gap:10px; margin-bottom:8px; }
-    .head img { width:28px; height:28px; border-radius:8px; border:1px solid #E6DDD0; }
+    body { width:275px; margin:0; padding:16px; font-family:system-ui, sans-serif; background:#FBF6EE; color:#2A2420; }
+    .head { display:flex; align-items:center; gap:10px; margin-bottom:10px; }
+    .head img { width:30px; height:30px; border-radius:8px; border:1px solid #E6DDD0; }
     h2 { font-size:16px; margin:0; }
+    .pill { display:inline-block; padding:5px 10px; border-radius:999px; font-size:11px; font-weight:700; margin-bottom:8px; }
+    .pill.on { background:#DF5D34; color:#fff; }
+    .pill.idle { background:#E6DDD0; color:#2A2420; }
     p { font-size:12px; color:#5C524B; margin:0 0 10px; line-height:1.45; }
-    ul { margin:0 0 12px; padding-left:18px; max-height:130px; overflow:auto; font-size:12px; color:#2A2420; }
-    button { width:100%; padding:10px 12px; border:none; border-radius:10px; background:#DF5D34; color:#fff; font-weight:700; cursor:pointer; }
-    button.off { background:#2A2420; }
+    ul { margin:0 0 10px; padding-left:18px; max-height:120px; overflow:auto; font-size:12px; color:#2A2420; }
+    button { width:100%; padding:9px 12px; border:none; border-radius:10px; background:#2A2420; color:#fff; font-weight:700; cursor:pointer; }
     .foot { margin-top:10px; font-size:11px; color:#7F746B; text-align:center; }
   </style>
 </head>
 <body>
   <div class="head">
     ${includeIcon ? '<img src="icon128.png" alt="" />' : ''}
-    <h2>PurrDesk Shield</h2>
+    <h2>PurrDesk Shield v2</h2>
   </div>
-  <p id="status">Active — blocking distracting sites.</p>
+  <div id="pill" class="pill idle">Checking desktop app...</div>
+  <p id="status">Only blocks websites while your PurrDesk Focus timer is running.</p>
   <ul id="list"></ul>
-  <button id="toggleBtn">Pause Blocker</button>
+  <button id="syncBtn">Refresh connection</button>
   <div class="foot">by Eliyas Hossain Anik</div>
   <script src="popup.js"></script>
 </body>
 </html>`;
 
-  const popupJs = `const DEFAULT_SITES = ${JSON.stringify(cleanSites)};
-const listEl = document.getElementById('list');
+  const popupJs = `const pillEl = document.getElementById('pill');
 const statusEl = document.getElementById('status');
-const toggleBtn = document.getElementById('toggleBtn');
+const listEl = document.getElementById('list');
+const syncBtn = document.getElementById('syncBtn');
 
-async function refresh() {
-  const { enabled, sites } = await chrome.storage.local.get({ enabled: true, sites: DEFAULT_SITES });
+function fmt(sec) {
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
+}
+
+async function render() {
+  const { connected, active, secondsLeft, sites } = await chrome.storage.local.get({
+    connected: false,
+    active: false,
+    secondsLeft: 0,
+    sites: [],
+  });
   listEl.innerHTML = '';
   sites.forEach((s) => {
     const li = document.createElement('li');
     li.textContent = s;
     listEl.appendChild(li);
   });
-  statusEl.textContent = enabled
-    ? 'ON — blocking ' + sites.length + ' distracting sites.'
-    : 'PAUSED — sites are allowed right now.';
-  toggleBtn.textContent = enabled ? 'Pause Blocker' : 'Resume Blocker';
-  toggleBtn.className = enabled ? '' : 'off';
+
+  if (connected && active) {
+    pillEl.className = 'pill on';
+    pillEl.textContent = 'Focus ACTIVE · ' + fmt(secondsLeft || 0);
+    statusEl.textContent = 'Blocking ' + sites.length + ' distracting sites right now.';
+  } else if (connected) {
+    pillEl.className = 'pill idle';
+    pillEl.textContent = 'Connected · Idle';
+    statusEl.textContent = 'Focus timer is not running, so all websites are allowed.';
+  } else {
+    pillEl.className = 'pill idle';
+    pillEl.textContent = 'Desktop app not running';
+    statusEl.textContent = 'Open PurrDesk.exe and start Focus to activate blocking.';
+  }
 }
 
-toggleBtn.addEventListener('click', async () => {
-  const { enabled } = await chrome.storage.local.get({ enabled: true });
-  const next = !enabled;
-  await chrome.storage.local.set({ enabled: next });
-  try {
-    await chrome.declarativeNetRequest.updateEnabledRulesets(
-      next ? { enableRulesetIds: ['purrdesk_rules'] } : { disableRulesetIds: ['purrdesk_rules'] },
-    );
-  } catch {}
-  refresh();
+syncBtn.addEventListener('click', () => {
+  chrome.runtime.sendMessage({ type: 'sync-now' }, () => render());
 });
 
-refresh();`;
+chrome.runtime.sendMessage({ type: 'sync-now' }, () => render());`;
 
-  const readme = `PurrDesk Browser Blocker v1.1 (Chrome / Edge / Brave)
-=======================================================
-1. Extract this ZIP folder to a permanent folder on your PC (do NOT delete it).
+  const readme = `PurrDesk Focus-Only Browser Blocker v2.0 (Chrome / Edge / Brave)
+=================================================================
+HOW IT WORKS:
+- Connects ONLY to your local PurrDesk.exe (http://127.0.0.1:47321 — zero internet!).
+- ONLY blocks websites while your PurrDesk Focus timer is RUNNING.
+- When Focus is paused, stopped, on a break, or PurrDesk is closed, ALL sites work normally.
+- When you open a blocked site during Focus, PurrDesk's floating desktop cat reaches out a paw,
+  plays "Bap!", closes/blocks the tab, and logs the swat!
+
+INSTALL:
+1. Extract this ZIP to a permanent folder on your PC.
 2. Open Chrome (or Edge / Brave) and go to: chrome://extensions
-3. Turn ON "Developer mode" (top right corner).
-4. Click "Load unpacked" and pick the EXTRACTED folder containing manifest.json.
-5. Done! Open any of these sites to see PurrDesk block it immediately:
-${cleanSites.map((s) => `   - ${s}`).join('\n')}
+3. Remove any older PurrDesk Blocker first.
+4. Turn ON "Developer mode" (top right).
+5. Click "Load unpacked" and pick the extracted folder containing manifest.json.
 
-Note: If you had an older version loaded, click Remove on the old one first.
 Built by Eliyas Hossain Anik — https://eliyasha.netlify.app
 `;
 
   return {
     'manifest.json': JSON.stringify(manifest, null, 2),
-    'rules.json': JSON.stringify(rules, null, 2),
     'background.js': backgroundJs,
     'blocked.html': blockedHtml,
     'blocked.js': blockedJs,
@@ -373,7 +463,7 @@ export async function downloadBrowserExtensionZip(blockedSites: string[]): Promi
   const url = URL.createObjectURL(zipBlob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = 'PurrDesk-Browser-Blocker.zip';
+  a.download = 'PurrDesk-Browser-Blocker-v2.zip';
   document.body.appendChild(a);
   a.click();
   a.remove();

@@ -16,6 +16,7 @@ import type {
   SoundId,
   TimerMode,
 } from './types/mokataps';
+import type { UpdateStatusPayload } from './types/electron';
 import { audioEngine } from './utils/audio';
 import {
   classifyTypingFlow,
@@ -82,6 +83,8 @@ export default function App() {
         osAppGuardEnabled: loaded.settings?.osAppGuardEnabled ?? defaults.settings.osAppGuardEnabled,
         onlySoundsDuringFocus:
           loaded.settings?.onlySoundsDuringFocus ?? defaults.settings.onlySoundsDuringFocus,
+        showDesktopPet: loaded.settings?.showDesktopPet ?? defaults.settings.showDesktopPet,
+        autoCheckUpdates: loaded.settings?.autoCheckUpdates ?? defaults.settings.autoCheckUpdates,
         theme: loaded.settings?.theme ?? defaults.settings.theme,
       },
     };
@@ -109,6 +112,10 @@ export default function App() {
   const [isOnline, setIsOnline] = useState(
     typeof navigator !== 'undefined' ? navigator.onLine : true,
   );
+  const [updateStatus, setUpdateStatus] = useState<UpdateStatusPayload>({
+    phase: 'idle',
+    currentVersion: '2.0.0',
+  });
 
   // Keystroke timestamps kept strictly in memory (privacy-safe: NEVER stores typed text)
   const keyTimestampsRef = useRef<number[]>([]);
@@ -160,34 +167,70 @@ export default function App() {
     };
   }, []);
 
-  // Sync Windows OS App Guard when running inside Electron desktop EXE
+  // Sync Focus-only browser extension bridge (127.0.0.1:47321) AND Windows OS App Guard
   useEffect(() => {
     const api = typeof window !== 'undefined' ? window.purrdeskDesktop : undefined;
     if (!api) return;
-    const active =
+    // Browser extension ONLY blocks while Focus timer is actively running & Focus Guard is ON
+    const focusGuardActive =
       timerRunning &&
       state.timerMode === 'focus' &&
-      state.settings.focusGuardEnabled &&
-      state.settings.osAppGuardEnabled;
+      state.settings.focusGuardEnabled;
     void api.setGuardState({
-      active,
+      active: focusGuardActive,
       strict: state.settings.strictFocusGuard,
-      apps: state.settings.blockedApps,
+      mode: state.timerMode,
+      secondsLeft: timerSeconds,
+      sites: state.settings.blockedSites,
+      // Windows taskkill only closes desktop apps when OS App Guard toggle is explicitly ON
+      apps: state.settings.osAppGuardEnabled ? state.settings.blockedApps : [],
     });
   }, [
     timerRunning,
+    timerSeconds,
     state.timerMode,
     state.settings.focusGuardEnabled,
     state.settings.osAppGuardEnabled,
     state.settings.strictFocusGuard,
+    state.settings.blockedSites,
     state.settings.blockedApps,
+  ]);
+
+  // Keep transparent floating desktop cat window synced live with main app state
+  useEffect(() => {
+    const api = typeof window !== 'undefined' ? window.purrdeskDesktop : undefined;
+    if (!api) return;
+    const currentTask = state.tasks.find((t) => t.id === state.activeTaskId && !t.done) ?? null;
+    void api.syncState({
+      style: state.style,
+      timerSeconds,
+      timerRunning,
+      timerMode: state.timerMode,
+      activeTaskTitle: currentTask?.title ?? null,
+      showDesktopPet: state.settings.showDesktopPet,
+      theme: state.settings.theme,
+      purrOnPat: state.settings.purrOnPat,
+    });
+  }, [
+    state.style,
+    state.tasks,
+    state.activeTaskId,
+    timerSeconds,
+    timerRunning,
+    state.timerMode,
+    state.settings.showDesktopPet,
+    state.settings.theme,
+    state.settings.purrOnPat,
   ]);
 
   useEffect(() => {
     const api = typeof window !== 'undefined' ? window.purrdeskDesktop : undefined;
     if (!api) return;
-    return api.onAppSwatted((appName) => {
-      setSwatDomain(appName);
+    return api.onAppSwatted((payload) => {
+      const target = typeof payload === 'string' ? payload : payload.target;
+      const kind = typeof payload === 'string' ? 'app' : payload.kind;
+      const at = typeof payload === 'string' ? Date.now() : payload.at;
+      setSwatDomain(target);
       setIsSwatting(true);
       setSessionSwats((s) => s + 1);
       audioEngine.playSwatBap();
@@ -195,17 +238,40 @@ export default function App() {
         ...prev,
         tabsSwattedToday: prev.tabsSwattedToday + 1,
         swatLog: [
-          { id: `swat-${Date.now()}-${appName}`, target: appName, kind: 'app' as const, at: Date.now() },
+          { id: `swat-${at}-${target}`, target, kind, at },
           ...prev.swatLog.slice(0, 19),
         ],
       }));
-      showToast(`Bap! PurrDesk closed ${appName} to protect your focus.`);
+      showToast(`Bap! PurrDesk closed ${target} to protect your focus.`);
       window.setTimeout(() => {
         setIsSwatting(false);
         setSwatDomain(null);
       }, 1200);
     });
   }, [showToast]);
+
+  // Sync in-app auto-updater status inside Windows .exe
+  useEffect(() => {
+    const api = typeof window !== 'undefined' ? window.purrdeskDesktop : undefined;
+    if (!api) return;
+    void api.getAppVersion().then((ver) => {
+      if (ver) {
+        setUpdateStatus((prev) => ({ ...prev, currentVersion: ver }));
+      }
+    });
+    return api.onUpdateStatus((status) => {
+      setUpdateStatus(status);
+      if (status.phase === 'downloaded' && status.latestVersion) {
+        showToast(`PurrDesk v${status.latestVersion} downloaded — click Restart & Install!`);
+      }
+    });
+  }, [showToast]);
+
+  useEffect(() => {
+    const api = typeof window !== 'undefined' ? window.purrdeskDesktop : undefined;
+    if (!api) return;
+    void api.setAutoUpdate(state.settings.autoCheckUpdates);
+  }, [state.settings.autoCheckUpdates]);
 
   // Sync ambient Web Audio mixer (optionally gated to active Focus sessions only)
   useEffect(() => {
@@ -513,6 +579,27 @@ export default function App() {
     });
   }, []);
 
+  // Handle actions sent from the floating desktop cat overlay & system tray
+  useEffect(() => {
+    const api = typeof window !== 'undefined' ? window.purrdeskDesktop : undefined;
+    if (!api) return;
+    return api.onPetAction((action) => {
+      if (action === 'toggle-timer') {
+        handleToggleTimer();
+      } else if (action === 'hide-pet') {
+        setState((prev) => ({
+          ...prev,
+          settings: { ...prev.settings, showDesktopPet: false },
+        }));
+      } else if (action === 'complete-task') {
+        const currentId = state.activeTaskId;
+        if (currentId) {
+          handleToggleDoneTask(currentId);
+        }
+      }
+    });
+  }, [handleToggleTimer, handleToggleDoneTask, state.activeTaskId]);
+
   const handleDeleteTask = useCallback((id: string) => {
     setState((prev) => {
       const nextTasks = prev.tasks.filter((t) => t.id !== id);
@@ -791,6 +878,24 @@ export default function App() {
             swatLog={state.swatLog}
             timerRunning={timerRunning && state.timerMode === 'focus'}
             isDesktopApp={isDesktopApp}
+            updateStatus={updateStatus}
+            onCheckUpdates={() => {
+              const api = window.purrdeskDesktop;
+              if (!api) return;
+              void api.checkForUpdates().then((res) => setUpdateStatus(res));
+            }}
+            onDownloadUpdate={() => {
+              const api = window.purrdeskDesktop;
+              if (!api) return;
+              void api.downloadUpdate();
+            }}
+            onInstallUpdate={() => {
+              const api = window.purrdeskDesktop;
+              if (!api) return;
+              void api.installUpdate().then((res) => {
+                if (!res.ok && res.error) showToast(res.error);
+              });
+            }}
             onUpdateSettings={handleUpdateSettings}
             onClearSwatLog={() => setState((prev) => ({ ...prev, swatLog: [] }))}
             onResetAll={handleResetAll}
@@ -853,6 +958,23 @@ export default function App() {
         >
           <Coffee className="w-3.5 h-3.5 text-[#F4C54C]" />
           <span>Offline mode — running locally from cache.</span>
+        </div>
+      )}
+
+      {/* Ready-to-install auto-update banner */}
+      {isDesktopApp && updateStatus.phase === 'downloaded' && (
+        <div
+          role="status"
+          className="fixed bottom-20 md:bottom-4 left-4 z-50 flex flex-wrap items-center gap-3 rounded-xl bg-accent text-white px-4 py-2.5 text-xs font-semibold shadow-lg"
+        >
+          <span>PurrDesk v{updateStatus.latestVersion} downloaded &amp; ready.</span>
+          <button
+            type="button"
+            onClick={() => void window.purrdeskDesktop?.installUpdate()}
+            className="px-2.5 py-1 rounded-lg bg-white text-accent font-bold cursor-pointer hover:opacity-90"
+          >
+            Restart &amp; Install
+          </button>
         </div>
       )}
 

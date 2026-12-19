@@ -1,15 +1,20 @@
-const { app, BrowserWindow, Notification, ipcMain } = require('electron');
-const { execFile } = require('child_process');
+const { app, BrowserWindow, Notification, Tray, Menu, ipcMain, screen } = require('electron');
+const { execFile, spawn } = require('child_process');
+const fs = require('fs');
+const http = require('http');
+const https = require('https');
+const os = require('os');
 const path = require('path');
 
-let mainWin = null;
-let guardTimer = null;
-let guardState = {
-  active: false,
-  strict: false,
-  apps: [],
-};
-
+const BRIDGE_PORT = 47321;
+const GITHUB_REPO = 'eliyashossainanik-cpu/Purrdesk';
+const ALLOWED_UPDATE_HOSTS = new Set([
+  'api.github.com',
+  'github.com',
+  'objects.githubusercontent.com',
+  'release-assets.githubusercontent.com',
+  'codeload.github.com',
+]);
 const SAFE_PROC_RE = /^[a-z0-9._-]+$/i;
 const PROTECTED_PROCESSES = new Set([
   'explorer',
@@ -28,7 +33,45 @@ const PROTECTED_PROCESSES = new Set([
   'cmd',
   'powershell',
 ]);
+
+let mainWin = null;
+let petWin = null;
+let tray = null;
+let bridgeServer = null;
+let guardTimer = null;
+let isQuitting = false;
+let latestPetState = null;
+let petEnabled = true;
+let autoUpdateEnabled = true;
+let updateTimer = null;
+let updateState = {
+  phase: 'idle',
+  currentVersion: '2.0.0',
+  latestVersion: undefined,
+  progress: 0,
+  releaseUrl: undefined,
+  downloadedFile: undefined,
+  isPortable: Boolean(process.env.PORTABLE_EXECUTABLE_FILE),
+  message: undefined,
+};
+let pendingDownloadUrl = null;
+let pendingAssetName = null;
+let isDownloadingUpdate = false;
+
+let guardState = {
+  active: false,
+  strict: false,
+  mode: 'focus',
+  secondsLeft: 25 * 60,
+  sites: [],
+  apps: [],
+};
+
 const lastSwatAt = new Map();
+
+function getIconPath() {
+  return path.join(__dirname, '..', 'resources', 'icon.ico');
+}
 
 function sanitizeAppName(raw) {
   if (typeof raw !== 'string') return null;
@@ -36,6 +79,39 @@ function sanitizeAppName(raw) {
   if (!trimmed || trimmed.length < 3 || trimmed.length > 48 || !SAFE_PROC_RE.test(trimmed)) return null;
   if (PROTECTED_PROCESSES.has(trimmed)) return null;
   return trimmed;
+}
+
+function sanitizeDomain(raw) {
+  if (typeof raw !== 'string') return 'distracting site';
+  const cleaned = raw
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//, '')
+    .replace(/^www\./, '')
+    .replace(/[^a-z0-9.-]/g, '')
+    .slice(0, 80);
+  return cleaned || 'distracting site';
+}
+
+function notifySwat(target, kind = 'site') {
+  const payload = { target, kind, at: Date.now() };
+  if (Notification.isSupported()) {
+    new Notification({
+      title: 'PurrDesk Focus Shield',
+      body: `Bap! Closed ${target} so you can stay focused.`,
+    }).show();
+  }
+  if (mainWin && !mainWin.isDestroyed()) {
+    mainWin.webContents.send('purrdesk:appSwatted', payload);
+  }
+  // Always pop the floating desktop cat overlay visibly to perform the paw swat!
+  if (petWin && !petWin.isDestroyed()) {
+    if (!petWin.isVisible()) {
+      petWin.showInactive();
+    }
+    petWin.setAlwaysOnTop(true, 'screen-saver');
+    petWin.webContents.send('purrdesk:appSwatted', payload);
+  }
 }
 
 function checkBlockedWindowsApps() {
@@ -56,27 +132,16 @@ function checkBlockedWindowsApps() {
     const now = Date.now();
     for (const target of guardState.apps) {
       if (!runningNames.has(target)) continue;
-
       const prev = lastSwatAt.get(target) || 0;
       if (now - prev < 10000) continue;
       lastSwatAt.set(target, now);
 
       const imageName = `${target}.exe`;
-      const args = guardState.strict
-        ? ['/IM', imageName, '/F', '/T']
-        : ['/IM', imageName];
+      const args = guardState.strict ? ['/IM', imageName, '/F', '/T'] : ['/IM', imageName];
 
       execFile('taskkill', args, { windowsHide: true }, (killErr) => {
         if (!killErr) {
-          if (Notification.isSupported()) {
-            new Notification({
-              title: 'PurrDesk Focus Shield',
-              body: `Bap! Closed ${target} so you can stay focused.`,
-            }).show();
-          }
-          if (mainWin && !mainWin.isDestroyed()) {
-            mainWin.webContents.send('purrdesk:appSwatted', target);
-          }
+          notifySwat(target, 'app');
         }
       });
     }
@@ -90,31 +155,200 @@ function syncGuardLoop() {
   }
   if (process.platform === 'win32' && guardState.active && guardState.apps.length > 0) {
     checkBlockedWindowsApps();
-    guardTimer = setInterval(checkBlockedWindowsApps, 3500);
+    guardTimer = setInterval(checkBlockedWindowsApps, 3000);
   }
 }
 
-ipcMain.handle('purrdesk:setGuardState', (_event, payload) => {
-  const safeApps = Array.isArray(payload?.apps)
-    ? payload.apps.map(sanitizeAppName).filter(Boolean).slice(0, 24)
-    : [];
-  guardState = {
-    active: Boolean(payload?.active),
-    strict: Boolean(payload?.strict),
-    apps: safeApps,
-  };
-  syncGuardLoop();
-  return { ok: true, supported: process.platform === 'win32', count: safeApps.length };
-});
+// Localhost-only HTTP bridge so the Chrome/Edge/Brave extension ONLY blocks during active Focus sessions
+function startLocalBridgeServer() {
+  if (bridgeServer) return;
+  bridgeServer = http.createServer((req, res) => {
+    const origin = req.headers.origin || '';
+    const allowedOrigin =
+      origin.startsWith('chrome-extension://') ||
+      origin.startsWith('moz-extension://') ||
+      origin.startsWith('extension://') ||
+      origin.startsWith('http://127.0.0.1') ||
+      origin === '';
 
-function createWindow() {
+    if (allowedOrigin) {
+      res.setHeader('Access-Control-Allow-Origin', origin || '*');
+    }
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    res.setHeader('Content-Type', 'application/json');
+
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+
+    if (req.method === 'GET' && req.url === '/status') {
+      res.writeHead(200);
+      res.end(
+        JSON.stringify({
+          appRunning: true,
+          active: guardState.active,
+          mode: guardState.mode,
+          secondsLeft: guardState.secondsLeft,
+          sites: guardState.sites,
+        }),
+      );
+      return;
+    }
+
+    if (req.method === 'POST' && req.url === '/swat') {
+      let body = '';
+      req.on('data', (chunk) => {
+        if (body.length < 2048) body += chunk;
+      });
+      req.on('end', () => {
+        try {
+          const parsed = JSON.parse(body || '{}');
+          const domain = sanitizeDomain(parsed.site);
+          notifySwat(domain, 'site');
+        } catch {
+          notifySwat('distracting site', 'site');
+        }
+        res.writeHead(200);
+        res.end(JSON.stringify({ ok: true }));
+      });
+      return;
+    }
+
+    res.writeHead(404);
+    res.end(JSON.stringify({ error: 'Not found' }));
+  });
+
+  bridgeServer.on('error', () => {
+    // Gracefully ignore if port already in use
+  });
+  bridgeServer.listen(BRIDGE_PORT, '127.0.0.1');
+}
+
+function createPetWindow() {
+  if (petWin && !petWin.isDestroyed()) return;
+  const primaryDisplay = screen.getPrimaryDisplay();
+  const { x, y, width, height } = primaryDisplay.workArea;
+  const petW = 360;
+  const petH = 260;
+
+  petWin = new BrowserWindow({
+    width: petW,
+    height: petH,
+    x: x + width - petW - 14,
+    y: y + height - petH - 6,
+    transparent: true,
+    frame: false,
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    resizable: false,
+    hasShadow: false,
+    focusable: true,
+    show: false,
+    icon: getIconPath(),
+    webPreferences: {
+      nodeIntegration: false,
+      contextIsolation: true,
+      preload: path.join(__dirname, 'preload.cjs'),
+    },
+  });
+
+  petWin.setAlwaysOnTop(true, 'screen-saver');
+  petWin.loadFile(path.join(__dirname, '..', 'dist', 'index.html'), {
+    query: { mode: 'pet' },
+  });
+
+  petWin.webContents.on('did-finish-load', () => {
+    if (latestPetState && petWin && !petWin.isDestroyed()) {
+      petWin.webContents.send('purrdesk:petState', latestPetState);
+    }
+  });
+
+  petWin.on('closed', () => {
+    petWin = null;
+  });
+}
+
+function showPetIfEnabled() {
+  if (!petEnabled) return;
+  if (!petWin || petWin.isDestroyed()) {
+    createPetWindow();
+  }
+  if (petWin && !petWin.isDestroyed()) {
+    petWin.showInactive();
+    petWin.setAlwaysOnTop(true, 'screen-saver');
+  }
+}
+
+function createTray() {
+  try {
+    tray = new Tray(getIconPath());
+    tray.setToolTip('PurrDesk — Desktop Cat & Focus Timer');
+    const contextMenu = Menu.buildFromTemplate([
+      {
+        label: 'Open PurrDesk',
+        click: () => {
+          if (mainWin && !mainWin.isDestroyed()) {
+            mainWin.show();
+            mainWin.focus();
+          }
+        },
+      },
+      {
+        label: 'Show / Hide Floating Cat',
+        click: () => {
+          if (petWin && !petWin.isDestroyed() && petWin.isVisible()) {
+            petEnabled = false;
+            petWin.hide();
+          } else {
+            petEnabled = true;
+            showPetIfEnabled();
+          }
+        },
+      },
+      {
+        label: 'Start / Pause Focus',
+        click: () => {
+          if (mainWin && !mainWin.isDestroyed()) {
+            mainWin.webContents.send('purrdesk:petActionFromOverlay', 'toggle-timer');
+          }
+        },
+      },
+      { type: 'separator' },
+      {
+        label: 'Quit PurrDesk',
+        click: () => {
+          isQuitting = true;
+          app.quit();
+        },
+      },
+    ]);
+    tray.setContextMenu(contextMenu);
+    tray.on('click', () => {
+      if (mainWin && !mainWin.isDestroyed()) {
+        if (mainWin.isVisible() && !mainWin.isMinimized()) {
+          mainWin.focus();
+        } else {
+          mainWin.show();
+          mainWin.focus();
+        }
+      }
+    });
+  } catch {
+    // tray optional if icon fails to load
+  }
+}
+
+function createMainWindow() {
   mainWin = new BrowserWindow({
     width: 1240,
     height: 840,
     minWidth: 380,
     minHeight: 580,
     title: 'PurrDesk',
-    icon: path.join(__dirname, '..', 'resources', 'icon.ico'),
+    icon: getIconPath(),
     backgroundColor: '#FBF6EE',
     autoHideMenuBar: true,
     webPreferences: {
@@ -124,18 +358,406 @@ function createWindow() {
     },
   });
 
-  // Loads the offline static build directly from disk (no server needed)
   mainWin.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
+
+  // When user minimizes PurrDesk to work in another app, show the real floating desktop cat!
+  mainWin.on('minimize', () => {
+    showPetIfEnabled();
+  });
+
+  mainWin.on('hide', () => {
+    showPetIfEnabled();
+  });
+
+  mainWin.on('restore', () => {
+    if (petWin && !petWin.isDestroyed()) {
+      petWin.showInactive();
+      petWin.setAlwaysOnTop(true, 'screen-saver');
+    }
+  });
+
+  mainWin.on('close', (e) => {
+    if (!isQuitting && petEnabled) {
+      e.preventDefault();
+      mainWin.hide();
+      showPetIfEnabled();
+    }
+  });
 }
 
+// IPC handlers
+ipcMain.handle('purrdesk:setGuardState', (_event, payload) => {
+  const safeApps = Array.isArray(payload?.apps)
+    ? payload.apps.map(sanitizeAppName).filter(Boolean).slice(0, 24)
+    : [];
+  const safeSites = Array.isArray(payload?.sites)
+    ? payload.sites.map(sanitizeDomain).filter(Boolean).slice(0, 50)
+    : [];
+  guardState = {
+    active: Boolean(payload?.active),
+    strict: Boolean(payload?.strict),
+    mode: typeof payload?.mode === 'string' ? payload.mode : 'focus',
+    secondsLeft: Number.isFinite(payload?.secondsLeft) ? Math.max(0, Math.round(payload.secondsLeft)) : 0,
+    sites: safeSites,
+    apps: safeApps,
+  };
+  syncGuardLoop();
+  return { ok: true, supported: process.platform === 'win32', count: safeApps.length };
+});
+
+ipcMain.handle('purrdesk:syncState', (_event, payload) => {
+  latestPetState = payload;
+  if (typeof payload?.showDesktopPet === 'boolean') {
+    petEnabled = payload.showDesktopPet;
+    if (!petEnabled && petWin && !petWin.isDestroyed()) {
+      petWin.hide();
+    }
+  }
+  if (petWin && !petWin.isDestroyed()) {
+    petWin.webContents.send('purrdesk:petState', payload);
+  }
+  return { ok: true };
+});
+
+ipcMain.handle('purrdesk:setPetVisible', (_event, visible) => {
+  petEnabled = Boolean(visible);
+  if (petEnabled) {
+    showPetIfEnabled();
+  } else if (petWin && !petWin.isDestroyed()) {
+    petWin.hide();
+  }
+  return { ok: true };
+});
+
+ipcMain.handle('purrdesk:showMainWindow', () => {
+  if (mainWin && !mainWin.isDestroyed()) {
+    mainWin.show();
+    mainWin.restore();
+    mainWin.focus();
+  }
+  return { ok: true };
+});
+
+ipcMain.handle('purrdesk:petAction', (_event, action) => {
+  if (mainWin && !mainWin.isDestroyed()) {
+    mainWin.webContents.send('purrdesk:petActionFromOverlay', action);
+  }
+  return { ok: true };
+});
+
+function parseSemver(raw) {
+  const clean = String(raw || '').trim().replace(/^v/i, '').split('-')[0];
+  const parts = clean.split('.').map((n) => parseInt(n, 10));
+  return [parts[0] || 0, parts[1] || 0, parts[2] || 0];
+}
+
+function isNewerVersion(latest, current) {
+  const a = parseSemver(latest);
+  const b = parseSemver(current);
+  for (let i = 0; i < 3; i++) {
+    if (a[i] > b[i]) return true;
+    if (a[i] < b[i]) return false;
+  }
+  return false;
+}
+
+function isAllowedUpdateUrl(urlStr) {
+  try {
+    const u = new URL(urlStr);
+    if (u.protocol !== 'https:') return false;
+    return ALLOWED_UPDATE_HOSTS.has(u.hostname) || u.hostname.endsWith('.githubusercontent.com');
+  } catch {
+    return false;
+  }
+}
+
+function emitUpdateStatus(patch) {
+  updateState = {
+    ...updateState,
+    currentVersion: app.getVersion(),
+    isPortable: Boolean(process.env.PORTABLE_EXECUTABLE_FILE),
+    ...patch,
+  };
+  if (mainWin && !mainWin.isDestroyed()) {
+    mainWin.webContents.send('purrdesk:updateStatus', updateState);
+  }
+  return updateState;
+}
+
+function fetchHttpsWithRedirects(urlStr, redirectsLeft = 5) {
+  return new Promise((resolve, reject) => {
+    if (!isAllowedUpdateUrl(urlStr)) {
+      reject(new Error('Blocked unexpected update URL host.'));
+      return;
+    }
+    const req = https.get(
+      urlStr,
+      {
+        headers: {
+          'User-Agent': `PurrDesk/${app.getVersion()}`,
+          Accept: 'application/vnd.github+json',
+        },
+        timeout: 15000,
+      },
+      (res) => {
+        if (
+          res.statusCode &&
+          res.statusCode >= 300 &&
+          res.statusCode < 400 &&
+          res.headers.location
+        ) {
+          res.resume();
+          if (redirectsLeft <= 0) {
+            reject(new Error('Too many redirects while checking update.'));
+            return;
+          }
+          const nextUrl = new URL(res.headers.location, urlStr).toString();
+          resolve(fetchHttpsWithRedirects(nextUrl, redirectsLeft - 1));
+          return;
+        }
+        resolve(res);
+      },
+    );
+    req.on('error', reject);
+    req.on('timeout', () => {
+      req.destroy(new Error('Update request timed out.'));
+    });
+  });
+}
+
+async function downloadLatestUpdate() {
+  if (isDownloadingUpdate) return { ok: true };
+  if (!pendingDownloadUrl || !isAllowedUpdateUrl(pendingDownloadUrl)) {
+    return { ok: false, error: 'No verified download URL available.' };
+  }
+  isDownloadingUpdate = true;
+  emitUpdateStatus({ phase: 'downloading', progress: 1, message: 'Downloading update...' });
+
+  const dir = path.join(os.tmpdir(), 'purrdesk-updates');
+  const safeName = String(pendingAssetName || 'PurrDesk-Update.exe').replace(/[^a-zA-Z0-9._-]/g, '');
+  const destPath = path.join(dir, safeName.endsWith('.exe') ? safeName : `${safeName}.exe`);
+
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    const res = await fetchHttpsWithRedirects(pendingDownloadUrl, 6);
+    if (!res.statusCode || res.statusCode < 200 || res.statusCode >= 300) {
+      res.resume();
+      throw new Error(`Download failed (HTTP ${res.statusCode || 'unknown'}).`);
+    }
+
+    const totalBytes = Number(res.headers['content-length'] || 0);
+    let receivedBytes = 0;
+    let lastPct = 0;
+    const out = fs.createWriteStream(destPath);
+
+    await new Promise((resolve, reject) => {
+      res.on('data', (chunk) => {
+        receivedBytes += chunk.length;
+        if (totalBytes > 0) {
+          const pct = Math.min(99, Math.round((receivedBytes / totalBytes) * 100));
+          if (pct >= lastPct + 3 || pct === 99) {
+            lastPct = pct;
+            emitUpdateStatus({ phase: 'downloading', progress: pct, message: `Downloading update… ${pct}%` });
+          }
+        }
+      });
+      res.on('error', (err) => {
+        out.close();
+        reject(err);
+      });
+      out.on('error', reject);
+      out.on('finish', () => {
+        out.close(resolve);
+      });
+      res.pipe(out);
+    });
+
+    const stats = fs.statSync(destPath);
+    if (stats.size < 1000000) {
+      try { fs.unlinkSync(destPath); } catch {}
+      throw new Error('Downloaded installer appears incomplete.');
+    }
+
+    emitUpdateStatus({
+      phase: 'downloaded',
+      progress: 100,
+      downloadedFile: destPath,
+      message: `Update v${updateState.latestVersion || ''} is ready to install.`,
+    });
+
+    if (Notification.isSupported()) {
+      new Notification({
+        title: 'PurrDesk Update Ready',
+        body: `Version ${updateState.latestVersion || 'new'} downloaded! Open PurrDesk and click Restart & Install.`,
+      }).show();
+    }
+    return { ok: true };
+  } catch (err) {
+    emitUpdateStatus({
+      phase: 'error',
+      progress: 0,
+      message: err?.message || 'Could not download update.',
+    });
+    return { ok: false, error: err?.message || 'Download failed.' };
+  } finally {
+    isDownloadingUpdate = false;
+  }
+}
+
+async function checkForUpdates(allowAutoDownload = true) {
+  if (updateState.phase === 'downloading') return updateState;
+  emitUpdateStatus({ phase: 'checking', message: 'Checking for latest PurrDesk release...' });
+
+  try {
+    const apiUrl = `https://api.github.com/repos/${GITHUB_REPO}/releases/latest`;
+    const res = await fetchHttpsWithRedirects(apiUrl, 3);
+    const chunks = [];
+    await new Promise((resolve, reject) => {
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', resolve);
+      res.on('error', reject);
+    });
+
+    if (res.statusCode === 404) {
+      return emitUpdateStatus({
+        phase: 'up-to-date',
+        latestVersion: app.getVersion(),
+        message: 'No GitHub release published yet — you are on the latest build.',
+      });
+    }
+    if (!res.statusCode || res.statusCode < 200 || res.statusCode >= 300) {
+      throw new Error(`Update check returned HTTP ${res.statusCode || 'unknown'}.`);
+    }
+
+    const release = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    const latestTag = String(release.tag_name || '').trim();
+    const latestVersion = latestTag.replace(/^v/i, '') || app.getVersion();
+    const assets = Array.isArray(release.assets) ? release.assets : [];
+
+    // Prefer Setup installer on installed builds so silent /S updates work seamlessly
+    const isPortable = Boolean(process.env.PORTABLE_EXECUTABLE_FILE);
+    const preferredAsset = isPortable
+      ? assets.find((a) => /portable.*\.exe$/i.test(a.name)) ||
+        assets.find((a) => /setup.*\.exe$/i.test(a.name)) ||
+        assets.find((a) => /\.exe$/i.test(a.name))
+      : assets.find((a) => /setup.*\.exe$/i.test(a.name)) ||
+        assets.find((a) => /\.exe$/i.test(a.name));
+
+    if (isNewerVersion(latestVersion, app.getVersion()) && preferredAsset?.browser_download_url) {
+      pendingDownloadUrl = preferredAsset.browser_download_url;
+      pendingAssetName = preferredAsset.name;
+      emitUpdateStatus({
+        phase: 'available',
+        latestVersion,
+        releaseUrl: release.html_url,
+        message: `Version ${latestVersion} available!`,
+      });
+      if (allowAutoDownload && autoUpdateEnabled && process.platform === 'win32') {
+        void downloadLatestUpdate();
+      }
+      return updateState;
+    }
+
+    return emitUpdateStatus({
+      phase: 'up-to-date',
+      latestVersion,
+      releaseUrl: release.html_url,
+      message: `You are up to date (v${app.getVersion()}).`,
+    });
+  } catch (err) {
+    return emitUpdateStatus({
+      phase: 'error',
+      message: err?.message || 'Unable to reach GitHub Releases right now.',
+    });
+  }
+}
+
+function scheduleUpdateChecks() {
+  if (updateTimer) clearInterval(updateTimer);
+  if (!autoUpdateEnabled) return;
+  // Check shortly after launch & every 4 hours
+  setTimeout(() => {
+    if (autoUpdateEnabled && !isQuitting) void checkForUpdates(true);
+  }, 6000);
+  updateTimer = setInterval(() => {
+    if (autoUpdateEnabled && !isQuitting) void checkForUpdates(true);
+  }, 4 * 60 * 60 * 1000);
+}
+
+ipcMain.handle('purrdesk:triggerTestSwat', (_event, target) => {
+  notifySwat(sanitizeDomain(target || 'youtube.com'), 'site');
+  return { ok: true };
+});
+
+ipcMain.handle('purrdesk:getAppVersion', () => app.getVersion());
+ipcMain.handle('purrdesk:checkUpdates', () => checkForUpdates(true));
+ipcMain.handle('purrdesk:downloadUpdate', () => downloadLatestUpdate());
+ipcMain.handle('purrdesk:setAutoUpdate', (_event, enabled) => {
+  autoUpdateEnabled = Boolean(enabled);
+  if (autoUpdateEnabled) scheduleUpdateChecks();
+  else if (updateTimer) {
+    clearInterval(updateTimer);
+    updateTimer = null;
+  }
+  return { ok: true };
+});
+ipcMain.handle('purrdesk:installUpdate', () => {
+  const filePath = updateState.downloadedFile;
+  if (!filePath || !filePath.endsWith('.exe') || !fs.existsSync(filePath)) {
+    return { ok: false, error: 'Downloaded update file not found.' };
+  }
+  if (process.platform !== 'win32') {
+    return { ok: false, error: 'In-app installer launch is supported on Windows.' };
+  }
+  try {
+    isQuitting = true;
+    // NSIS one-click silent install upgrades in place & restarts PurrDesk
+    const args = /setup/i.test(path.basename(filePath)) ? ['/S'] : [];
+    const child = spawn(filePath, args, {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: false,
+    });
+    child.unref();
+    setTimeout(() => {
+      app.quit();
+    }, 450);
+    return { ok: true };
+  } catch (err) {
+    isQuitting = false;
+    return { ok: false, error: err?.message || 'Failed to launch installer.' };
+  }
+});
+
 app.whenReady().then(() => {
-  createWindow();
+  startLocalBridgeServer();
+  createMainWindow();
+  createPetWindow();
+  createTray();
+  scheduleUpdateChecks();
+
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    if (BrowserWindow.getAllWindows().length === 0) {
+      createMainWindow();
+    } else if (mainWin) {
+      mainWin.show();
+    }
   });
 });
 
-app.on('window-all-closed', () => {
+app.on('before-quit', () => {
+  isQuitting = true;
   if (guardTimer) clearInterval(guardTimer);
-  if (process.platform !== 'darwin') app.quit();
+  if (updateTimer) clearInterval(updateTimer);
+  if (bridgeServer) {
+    try {
+      bridgeServer.close();
+    } catch {}
+  }
+});
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin' && isQuitting) {
+    app.quit();
+  }
 });
