@@ -45,6 +45,8 @@ let petEnabled = true;
 let hideOnFullscreen = true;
 let hiddenForFullscreen = false;
 let fullscreenTimer = null;
+let cursorTimer = null;
+let lastCursorSent = { x: 0, y: 0 };
 let autoUpdateEnabled = true;
 let updateTimer = null;
 let updateState = {
@@ -789,12 +791,32 @@ ipcMain.handle('purrdesk:installUpdate', () => {
   }
 });
 
+function startCursorTrackingLoop() {
+  if (cursorTimer) clearInterval(cursorTimer);
+  cursorTimer = setInterval(() => {
+    if (!petWin || petWin.isDestroyed() || !petWin.isVisible()) return;
+    try {
+      const pt = screen.getCursorScreenPoint();
+      const bounds = petWin.getBounds();
+      const cx = bounds.x + bounds.width * 0.5;
+      const cy = bounds.y + bounds.height * 0.55;
+      const x = Math.max(-1, Math.min(1, (pt.x - cx) / 420));
+      const y = Math.max(-1, Math.min(1, (pt.y - cy) / 300));
+      if (Math.abs(x - lastCursorSent.x) > 0.03 || Math.abs(y - lastCursorSent.y) > 0.03) {
+        lastCursorSent = { x, y };
+        petWin.webContents.send('purrdesk:cursorMove', { x, y });
+      }
+    } catch {}
+  }, 110);
+}
+
 app.whenReady().then(() => {
   startLocalBridgeServer();
   createMainWindow();
   createPetWindow();
   createTray();
   syncFullscreenLoop();
+  startCursorTrackingLoop();
   scheduleUpdateChecks();
 
   app.on('activate', () => {
@@ -810,6 +832,7 @@ app.on('before-quit', () => {
   isQuitting = true;
   if (guardTimer) clearInterval(guardTimer);
   if (fullscreenTimer) clearInterval(fullscreenTimer);
+  if (cursorTimer) clearInterval(cursorTimer);
   if (updateTimer) clearInterval(updateTimer);
   if (bridgeServer) {
     try {

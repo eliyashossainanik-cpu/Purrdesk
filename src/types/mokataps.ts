@@ -128,7 +128,7 @@ export interface DayStat {
   completedTasks: string[];
 }
 
-export type TimerMode = 'focus' | 'short-break' | 'long-break';
+export type TimerMode = 'focus' | 'short-break' | 'long-break' | 'stopwatch';
 
 export type SoundId =
   | 'rain'

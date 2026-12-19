@@ -34,4 +34,9 @@ contextBridge.exposeInMainWorld('purrdeskDesktop', {
     ipcRenderer.on('purrdesk:updateStatus', listener);
     return () => ipcRenderer.removeListener('purrdesk:updateStatus', listener);
   },
+  onCursorMove: (callback) => {
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('purrdesk:cursorMove', listener);
+    return () => ipcRenderer.removeListener('purrdesk:cursorMove', listener);
+  },
 });

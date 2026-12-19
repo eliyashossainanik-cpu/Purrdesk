@@ -9,17 +9,23 @@ import {
   formatTimer,
   getWeeklyTotals,
   isBlockedDomain,
+  isFocusWorkMode,
   normalizeDomain,
   recordCompletedTaskStat,
   recordFocusMinutes,
 } from './logic';
 import type { DayStat, TodoTask } from '../types/mokataps';
 
-test('formatTimer pads minutes and seconds cleanly', () => {
+test('formatTimer pads minutes and seconds cleanly and switches to HH:MM:SS past 1 hour', () => {
   assert.equal(formatTimer(1500), '25:00');
   assert.equal(formatTimer(65), '01:05');
   assert.equal(formatTimer(0), '00:00');
   assert.equal(formatTimer(-12), '00:00');
+  assert.equal(formatTimer(3661), '01:01:01');
+  assert.equal(isFocusWorkMode('focus'), true);
+  assert.equal(isFocusWorkMode('stopwatch'), true);
+  assert.equal(isFocusWorkMode('short-break'), false);
+  assert.equal(isFocusWorkMode('long-break'), false);
 });
 
 test('clampMinutes keeps durations within 1 to 90 minutes', () => {

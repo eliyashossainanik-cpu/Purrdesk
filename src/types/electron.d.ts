@@ -63,6 +63,7 @@ export interface PurrDeskDesktopAPI {
   onPetState: (callback: (payload: PetSyncPayload) => void) => () => void;
   onPetAction: (callback: (action: string) => void) => () => void;
   onUpdateStatus: (callback: (payload: UpdateStatusPayload) => void) => () => void;
+  onCursorMove?: (callback: (pos: { x: number; y: number }) => void) => () => void;
 }
 
 declare global {

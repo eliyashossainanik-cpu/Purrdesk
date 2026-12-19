@@ -31,6 +31,8 @@ interface CatStageProps {
   onCompleteTask: (id: string) => void;
   onAddTask: (title: string) => void;
   onVirtualKeyPress?: (key: string) => void;
+  externalCursor?: { x: number; y: number } | null;
+  onMouseClick?: () => void;
   compact?: boolean;
   showInteractiveHints?: boolean;
 }
@@ -68,11 +70,15 @@ export function CatStage({
   onCompleteTask,
   onAddTask,
   onVirtualKeyPress,
+  externalCursor = null,
+  onMouseClick,
   compact = false,
   showInteractiveHints = false,
 }: CatStageProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [pupilOffset, setPupilOffset] = useState({ x: 0, y: 0 });
+  const [mouseOffset, setMouseOffset] = useState({ x: 0, y: 0 });
+  const [mouseClicked, setMouseClicked] = useState(false);
   const [blinking, setBlinking] = useState(false);
   const [stickyOpen, setStickyOpen] = useState(false);
   const [newTaskTitle, setNewTaskTitle] = useState('');
@@ -106,10 +112,11 @@ export function CatStage({
     return () => window.clearTimeout(timeoutId);
   }, []);
 
-  // Mouse eye tracking
+  // Mouse eye & mini-mouse tracking (local window pointermove)
   useEffect(() => {
     if (!eyeTracking || isNapping) {
       setPupilOffset({ x: 0, y: 0 });
+      setMouseOffset({ x: 0, y: 0 });
       return;
     }
     const handleMove = (e: MouseEvent) => {
@@ -122,14 +129,26 @@ export function CatStage({
       const dy = e.clientY - cy;
       const dist = Math.hypot(dx, dy) || 1;
       const max = 4.2;
+      const nx = (dx / dist) * Math.min(1, dist / 180);
+      const ny = (dy / dist) * Math.min(1, dist / 180);
       setPupilOffset({
         x: (dx / dist) * Math.min(max, dist / 45),
         y: (dy / dist) * Math.min(max, dist / 55),
       });
+      setMouseOffset({ x: nx * 7.5, y: ny * 3.8 });
     };
     window.addEventListener('mousemove', handleMove, { passive: true });
     return () => window.removeEventListener('mousemove', handleMove);
   }, [eyeTracking, isNapping]);
+
+  // Real system-wide Windows cursor tracking when passed by Electron floating pet overlay
+  useEffect(() => {
+    if (!externalCursor || !eyeTracking || isNapping) return;
+    const clampedX = Math.max(-1, Math.min(1, externalCursor.x));
+    const clampedY = Math.max(-1, Math.min(1, externalCursor.y));
+    setPupilOffset({ x: clampedX * 4.2, y: clampedY * 3.6 });
+    setMouseOffset({ x: clampedX * 8, y: clampedY * 4 });
+  }, [externalCursor, eyeTracking, isNapping]);
 
   // Emit floating hearts while patting
   useEffect(() => {
@@ -629,12 +648,27 @@ export function CatStage({
                 </g>
               </g>
 
-              {/* Little Mouse on pad (left side) */}
-              <g transform="translate(54, 184)">
-                <ellipse cx="26" cy="24" rx="28" ry="13" fill={mouse.pad} stroke={mouse.accent} strokeWidth="2.2" />
-                <ellipse cx="26" cy="18" rx="13" ry="16" fill={mouse.body} stroke={mouse.accent} strokeWidth="2.2" />
-                <line x1="26" y1="3" x2="26" y2="14" stroke={mouse.accent} strokeWidth="1.8" />
-                <circle cx="26" cy="11" r="2.2" fill={mouse.pad} />
+              {/* Little Mouse on pad (left side) — glides with cursor! */}
+              <g
+                transform="translate(54, 184)"
+                className="cursor-pointer"
+                onClick={() => {
+                  setMouseClicked(true);
+                  onMouseClick?.();
+                  window.setTimeout(() => setMouseClicked(false), 180);
+                }}
+              >
+                <ellipse cx="26" cy="24" rx="30" ry="13.5" fill={mouse.pad} stroke={mouse.accent} strokeWidth="2.2" />
+                <g
+                  style={{
+                    transform: `translate(${mouseOffset.x.toFixed(1)}px, ${(mouseOffset.y + (mouseClicked ? 1.5 : 0)).toFixed(1)}px)`,
+                    transition: 'transform 110ms ease-out',
+                  }}
+                >
+                  <ellipse cx="26" cy="18" rx="13" ry="16" fill={mouse.body} stroke={mouse.accent} strokeWidth="2.2" />
+                  <line x1="26" y1="3" x2="26" y2="14" stroke={mouse.accent} strokeWidth="1.8" />
+                  <circle cx="26" cy="11" r="2.3" fill={mouseClicked ? '#DF5D34' : mouse.pad} />
+                </g>
               </g>
 
               {/* Mini Mechanical Keyboard */}
@@ -748,7 +782,9 @@ export function CatStage({
               }}
             >
               <div
-                className="rounded px-2 py-0.5 font-mono-tabular text-sm sm:text-base font-semibold tracking-tight leading-tight"
+                className={`rounded px-2 py-0.5 font-mono-tabular font-semibold tracking-tight leading-tight ${
+                  timerSeconds >= 3600 ? 'text-xs sm:text-sm' : 'text-sm sm:text-base'
+                }`}
                 style={{
                   backgroundColor: clock.screen,
                   color: clock.digit,

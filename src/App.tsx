@@ -33,6 +33,7 @@ import {
   formatTimer,
   getTodayDayKey,
   isBlockedDomain,
+  isFocusWorkMode,
   loadPersisted,
   recordCompletedTaskStat,
   recordFocusMinutes,
@@ -172,10 +173,10 @@ export default function App() {
   useEffect(() => {
     const api = typeof window !== 'undefined' ? window.purrdeskDesktop : undefined;
     if (!api) return;
-    // Browser extension ONLY blocks while Focus timer is actively running & Focus Guard is ON
+    // Browser extension ONLY blocks while Focus or Stopwatch timer is actively running & Focus Guard is ON
     const focusGuardActive =
       timerRunning &&
-      state.timerMode === 'focus' &&
+      isFocusWorkMode(state.timerMode) &&
       state.settings.focusGuardEnabled;
     void api.setGuardState({
       active: focusGuardActive,
@@ -279,7 +280,7 @@ export default function App() {
   // Sync ambient Web Audio mixer (optionally gated to active Focus sessions only)
   useEffect(() => {
     const shouldMuteForIdle =
-      state.settings.onlySoundsDuringFocus && !(timerRunning && state.timerMode === 'focus');
+      state.settings.onlySoundsDuringFocus && !(timerRunning && isFocusWorkMode(state.timerMode));
     audioEngine.syncAmbient(
       shouldMuteForIdle ? [] : state.activeSounds,
       state.soundLevels,
@@ -303,27 +304,31 @@ export default function App() {
     }
   }, [timerRunning, timerSeconds]);
 
-  // Timer tick loop
+  // Timer tick loop (counts UP in stopwatch mode, DOWN in Pomodoro focus/break modes)
   useEffect(() => {
     if (!timerRunning) return;
     const id = window.setInterval(() => {
-      if (state.timerMode === 'focus') {
+      if (isFocusWorkMode(state.timerMode)) {
         elapsedFocusSecRef.current += 1;
       }
-      setTimerSeconds((prev) => {
-        if (prev <= 1) {
-          window.clearInterval(id);
-          return 0;
-        }
-        return prev - 1;
-      });
+      if (state.timerMode === 'stopwatch') {
+        setTimerSeconds((prev) => prev + 1);
+      } else {
+        setTimerSeconds((prev) => {
+          if (prev <= 1) {
+            window.clearInterval(id);
+            return 0;
+          }
+          return prev - 1;
+        });
+      }
     }, 1000);
     return () => window.clearInterval(id);
   }, [timerRunning, state.timerMode]);
 
-  // Handle session completion
+  // Handle Pomodoro countdown session completion (never triggers in stopwatch mode)
   useEffect(() => {
-    if (!timerRunning || timerSeconds > 0) return;
+    if (!timerRunning || state.timerMode === 'stopwatch' || timerSeconds > 0) return;
 
     setTimerRunning(false);
     audioEngine.playChime();
@@ -449,7 +454,7 @@ export default function App() {
   const handleToggleTimer = useCallback(() => {
     setTimerRunning((prev) => {
       const next = !prev;
-      if (next && state.timerMode === 'focus') {
+      if (next && isFocusWorkMode(state.timerMode)) {
         const hasActive = state.tasks.some((t) => t.id === state.activeTaskId && !t.done);
         if (!hasActive && state.settings.showStickyNote) {
           setPromptingTask(true);
@@ -462,6 +467,16 @@ export default function App() {
   const handleSetTimerMode = useCallback(
     (mode: TimerMode) => {
       setTimerRunning(false);
+      if (mode === 'stopwatch') {
+        setState((prev) => ({
+          ...prev,
+          timerMode: 'stopwatch',
+          timerDurationSec: 0,
+        }));
+        setTimerSeconds(0);
+        setNapOverlayVisible(false);
+        return;
+      }
       const mins =
         mode === 'focus'
           ? state.settings.focusMinutes
@@ -508,8 +523,38 @@ export default function App() {
 
   const handleResetTimer = useCallback(() => {
     setTimerRunning(false);
-    setTimerSeconds(state.timerDurationSec);
-  }, [state.timerDurationSec]);
+    setTimerSeconds(state.timerMode === 'stopwatch' ? 0 : state.timerDurationSec);
+  }, [state.timerMode, state.timerDurationSec]);
+
+  const handleSaveStopwatch = useCallback(() => {
+    if (state.timerMode !== 'stopwatch' || timerSeconds < 60) return;
+    const completedMins = Math.max(1, Math.round(timerSeconds / 60));
+    const todayKey = getTodayDayKey();
+    setTimerRunning(false);
+    audioEngine.playChime();
+    setState((prev) => {
+      const nextWeek = recordFocusMinutes(prev.weekStats, todayKey, completedMins, true);
+      return {
+        ...prev,
+        weekStats: nextWeek,
+        streakDays: computeStreak(nextWeek, prev.streakDays),
+      };
+    });
+    setMlModel((prev) =>
+      updateFocusModel(prev, {
+        bucket: getTimeBucket(),
+        plannedMinutes: completedMins,
+        completedMinutes: completedMins,
+        swats: sessionSwats,
+        mixId: state.activeMixId,
+        completed: true,
+      }),
+    );
+    setSessionSwats(0);
+    elapsedFocusSecRef.current = 0;
+    setTimerSeconds(0);
+    showToast(`Saved ${completedMins} min Stopwatch focus session to Stats!`);
+  }, [state.timerMode, timerSeconds, sessionSwats, state.activeMixId, showToast]);
 
   const handleStartNapBreak = useCallback(() => {
     const secs = state.settings.shortBreakMinutes * 60;
@@ -528,7 +573,7 @@ export default function App() {
     (domain: string) => {
       const blocked =
         timerRunning &&
-        state.timerMode === 'focus' &&
+        isFocusWorkMode(state.timerMode) &&
         state.settings.focusGuardEnabled &&
         isBlockedDomain(domain, state.settings.blockedSites);
 
@@ -769,6 +814,7 @@ export default function App() {
             onSetTimerMode={handleSetTimerMode}
             onToggleTimer={handleToggleTimer}
             onResetTimer={handleResetTimer}
+            onSaveStopwatch={handleSaveStopwatch}
             onAdjustMinutes={handleAdjustMinutes}
             onSetMinutes={handleSetMinutes}
             onStartNapBreak={handleStartNapBreak}
@@ -886,7 +932,7 @@ export default function App() {
           <SettingsView
             settings={state.settings}
             swatLog={state.swatLog}
-            timerRunning={timerRunning && state.timerMode === 'focus'}
+            timerRunning={timerRunning && isFocusWorkMode(state.timerMode)}
             isDesktopApp={isDesktopApp}
             updateStatus={updateStatus}
             onCheckUpdates={() => {

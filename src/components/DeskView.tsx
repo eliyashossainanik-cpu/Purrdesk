@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  Check,
   Coffee,
   Download,
   FileText,
@@ -39,6 +40,7 @@ interface DeskViewProps {
   onSetTimerMode: (mode: TimerMode) => void;
   onToggleTimer: () => void;
   onResetTimer: () => void;
+  onSaveStopwatch: () => void;
   onAdjustMinutes: (delta: number) => void;
   onSetMinutes: (mins: number) => void;
   onStartNapBreak: () => void;
@@ -78,6 +80,7 @@ export function DeskView({
   onSetTimerMode,
   onToggleTimer,
   onResetTimer,
+  onSaveStopwatch,
   onAdjustMinutes,
   onSetMinutes,
   onStartNapBreak,
@@ -459,7 +462,7 @@ export function DeskView({
                   typingAnimation={settings.typingAnimation}
                   isSwatting={isSwatting}
                   swatDomain={swatDomain}
-                  isNapping={timerMode !== 'focus' && timerRunning}
+                  isNapping={(timerMode === 'short-break' || timerMode === 'long-break') && timerRunning}
                   showStickyNote={settings.showStickyNote}
                   activeTask={activeTask}
                   pendingTasks={pendingTasks}
@@ -539,19 +542,20 @@ export function DeskView({
             </nav>
           </div>
 
-          {/* Interactive Focus Timer & Typing Play Bar */}
+          {/* Interactive Focus Timer / Stopwatch & Typing Play Bar */}
           <div className="bg-surface rounded-2xl border border-warm p-3 sm:px-4 sm:py-3.5 flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center justify-between gap-2.5 sm:gap-3">
-            <div className="grid grid-cols-3 sm:flex items-center gap-1 p-1 rounded-xl bg-soft">
+            <div className="grid grid-cols-4 sm:flex items-center gap-1 p-1 rounded-xl bg-soft">
               {([
                 { id: 'focus', label: 'Focus' },
                 { id: 'short-break', label: 'Short' },
                 { id: 'long-break', label: 'Long' },
+                { id: 'stopwatch', label: 'Stopwatch' },
               ] as const).map((m) => (
                 <button
                   key={m.id}
                   type="button"
                   onClick={() => onSetTimerMode(m.id)}
-                  className={`px-3 py-2 sm:py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                  className={`px-2 sm:px-3 py-2 sm:py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                     timerMode === m.id
                       ? 'bg-surface text-ink shadow-xs'
                       : 'text-ink-soft hover:text-ink'
@@ -563,18 +567,36 @@ export function DeskView({
             </div>
 
             <div className="flex flex-wrap items-center justify-between sm:justify-start gap-1.5 sm:gap-2">
-              <div className="flex items-center gap-1 sm:gap-1.5">
-                {([15, 25, 45, 60] as const).map((mins) => (
-                  <button
-                    key={mins}
-                    type="button"
-                    onClick={() => onSetMinutes(mins)}
-                    className="px-2.5 py-2 sm:py-1.5 rounded-lg text-xs font-mono-tabular font-semibold bg-canvas hover:bg-deep text-ink-soft transition-colors cursor-pointer"
-                  >
-                    {mins}m
-                  </button>
-                ))}
-              </div>
+              {timerMode === 'stopwatch' ? (
+                <div className="flex items-center gap-2">
+                  <span className="font-mono-tabular text-xs font-semibold text-ink-soft px-2.5 py-1.5 rounded-lg bg-canvas">
+                    Count up · {formatTimer(timerSeconds)}
+                  </span>
+                  {timerSeconds >= 60 && (
+                    <button
+                      type="button"
+                      onClick={onSaveStopwatch}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-accent-soft border border-accent-border text-xs font-semibold text-accent hover:bg-accent hover:text-white transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                      Save session
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div className="flex items-center gap-1 sm:gap-1.5">
+                  {([15, 25, 45, 60] as const).map((mins) => (
+                    <button
+                      key={mins}
+                      type="button"
+                      onClick={() => onSetMinutes(mins)}
+                      className="px-2.5 py-2 sm:py-1.5 rounded-lg text-xs font-mono-tabular font-semibold bg-canvas hover:bg-deep text-ink-soft transition-colors cursor-pointer"
+                    >
+                      {mins}m
+                    </button>
+                  ))}
+                </div>
+              )}
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
