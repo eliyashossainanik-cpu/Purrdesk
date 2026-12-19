@@ -7,7 +7,11 @@ const os = require('os');
 const path = require('path');
 
 const BRIDGE_PORT = 47321;
-const GITHUB_REPO = 'eliyashossainanik-cpu/Purrdesk';
+// Keep source repo (Purrdesk) PRIVATE! Publish compiled installers only to purrdesk-releases (public).
+const RELEASES_REPOS = [
+  'eliyashossainanik-cpu/purrdesk-releases',
+  'eliyashossainanik-cpu/Purrdesk',
+];
 const ALLOWED_UPDATE_HOSTS = new Set([
   'api.github.com',
   'github.com',
@@ -256,6 +260,7 @@ function createPetWindow() {
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,
+      devTools: !app.isPackaged,
       preload: path.join(__dirname, 'preload.cjs'),
     },
   });
@@ -359,6 +364,7 @@ function createMainWindow() {
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,
+      devTools: !app.isPackaged,
       preload: path.join(__dirname, 'preload.cjs'),
     },
   });
@@ -666,72 +672,131 @@ async function downloadLatestUpdate() {
   }
 }
 
+function resolveRedirectLocation(urlStr, redirectsLeft = 3) {
+  return new Promise((resolve, reject) => {
+    if (!isAllowedUpdateUrl(urlStr)) {
+      reject(new Error('Blocked unexpected update URL host.'));
+      return;
+    }
+    const req = https.get(
+      urlStr,
+      { headers: { 'User-Agent': `PurrDesk/${app.getVersion()}` }, timeout: 12000 },
+      (res) => {
+        res.resume();
+        if (res.statusCode && res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+          const next = new URL(res.headers.location, urlStr).toString();
+          resolve({ statusCode: res.statusCode, location: next });
+          return;
+        }
+        resolve({ statusCode: res.statusCode || 0, location: null });
+      },
+    );
+    req.on('error', reject);
+    req.on('timeout', () => req.destroy(new Error('Update check timed out.')));
+  });
+}
+
+async function readTextFromUrl(urlStr) {
+  const res = await fetchHttpsWithRedirects(urlStr, 5);
+  const chunks = [];
+  await new Promise((resolve, reject) => {
+    res.on('data', (c) => chunks.push(c));
+    res.on('end', resolve);
+    res.on('error', reject);
+  });
+  return { statusCode: res.statusCode || 0, body: Buffer.concat(chunks).toString('utf8') };
+}
+
 async function checkForUpdates(allowAutoDownload = true) {
   if (updateState.phase === 'downloading') return updateState;
   emitUpdateStatus({ phase: 'checking', message: 'Checking for latest PurrDesk release...' });
 
-  try {
-    const apiUrl = `https://api.github.com/repos/${GITHUB_REPO}/releases/latest`;
-    const res = await fetchHttpsWithRedirects(apiUrl, 3);
-    const chunks = [];
-    await new Promise((resolve, reject) => {
-      res.on('data', (c) => chunks.push(c));
-      res.on('end', resolve);
-      res.on('error', reject);
-    });
+  const isPortable = Boolean(process.env.PORTABLE_EXECUTABLE_FILE);
 
-    if (res.statusCode === 404) {
-      return emitUpdateStatus({
-        phase: 'up-to-date',
-        latestVersion: app.getVersion(),
-        message: 'No GitHub release published yet — you are on the latest build.',
-      });
-    }
-    if (!res.statusCode || res.statusCode < 200 || res.statusCode >= 300) {
-      throw new Error(`Update check returned HTTP ${res.statusCode || 'unknown'}.`);
-    }
+  // Strategy 1: Rate-limit-free latest.json directly from GitHub Release CDN (NO API 403!)
+  for (const repo of RELEASES_REPOS) {
+    try {
+      const jsonUrl = `https://github.com/${repo}/releases/latest/download/latest.json`;
+      const res = await readTextFromUrl(jsonUrl);
+      if (res.statusCode >= 200 && res.statusCode < 300) {
+        const meta = JSON.parse(res.body);
+        const latestVersion = String(meta.version || meta.tag || '').replace(/^v/i, '');
+        const downloadUrl = isPortable
+          ? meta.portableUrl || meta.setupUrl
+          : meta.setupUrl || meta.portableUrl;
+        const assetName = isPortable
+          ? meta.portableFile || meta.setupFile || `PurrDesk-${latestVersion}.exe`
+          : meta.setupFile || meta.portableFile || `PurrDesk-Setup-${latestVersion}.exe`;
+        const releaseUrl = meta.releaseUrl || `https://github.com/${repo}/releases/latest`;
 
-    const release = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-    const latestTag = String(release.tag_name || '').trim();
-    const latestVersion = latestTag.replace(/^v/i, '') || app.getVersion();
-    const assets = Array.isArray(release.assets) ? release.assets : [];
-
-    // Prefer Setup installer on installed builds so silent /S updates work seamlessly
-    const isPortable = Boolean(process.env.PORTABLE_EXECUTABLE_FILE);
-    const preferredAsset = isPortable
-      ? assets.find((a) => /portable.*\.exe$/i.test(a.name)) ||
-        assets.find((a) => /setup.*\.exe$/i.test(a.name)) ||
-        assets.find((a) => /\.exe$/i.test(a.name))
-      : assets.find((a) => /setup.*\.exe$/i.test(a.name)) ||
-        assets.find((a) => /\.exe$/i.test(a.name));
-
-    if (isNewerVersion(latestVersion, app.getVersion()) && preferredAsset?.browser_download_url) {
-      pendingDownloadUrl = preferredAsset.browser_download_url;
-      pendingAssetName = preferredAsset.name;
-      emitUpdateStatus({
-        phase: 'available',
-        latestVersion,
-        releaseUrl: release.html_url,
-        message: `Version ${latestVersion} available!`,
-      });
-      if (allowAutoDownload && autoUpdateEnabled && process.platform === 'win32') {
-        void downloadLatestUpdate();
+        if (latestVersion && isNewerVersion(latestVersion, app.getVersion()) && downloadUrl) {
+          pendingDownloadUrl = downloadUrl;
+          pendingAssetName = assetName;
+          emitUpdateStatus({
+            phase: 'available',
+            latestVersion,
+            releaseUrl,
+            message: `Version ${latestVersion} available!`,
+          });
+          if (allowAutoDownload && autoUpdateEnabled && process.platform === 'win32') {
+            void downloadLatestUpdate();
+          }
+          return updateState;
+        }
+        return emitUpdateStatus({
+          phase: 'up-to-date',
+          latestVersion: latestVersion || app.getVersion(),
+          releaseUrl,
+          message: `You are up to date (v${app.getVersion()}).`,
+        });
       }
-      return updateState;
+    } catch {
+      // Try next strategy seamlessly
     }
-
-    return emitUpdateStatus({
-      phase: 'up-to-date',
-      latestVersion,
-      releaseUrl: release.html_url,
-      message: `You are up to date (v${app.getVersion()}).`,
-    });
-  } catch (err) {
-    return emitUpdateStatus({
-      phase: 'error',
-      message: err?.message || 'Unable to reach GitHub Releases right now.',
-    });
   }
+
+  // Strategy 2: Rate-limit-free HTML redirect header on /releases/latest (works even for releases without latest.json)
+  for (const repo of RELEASES_REPOS) {
+    try {
+      const redir = await resolveRedirectLocation(`https://github.com/${repo}/releases/latest`);
+      const match = redir.location?.match(/\/releases\/tag\/v?(\d+\.\d+\.\d+)/i);
+      if (match) {
+        const latestVersion = match[1];
+        const releaseUrl = redir.location;
+        if (isNewerVersion(latestVersion, app.getVersion())) {
+          const setupName = `PurrDesk Setup ${latestVersion}.exe`;
+          const portableName = `PurrDesk ${latestVersion}.exe`;
+          const chosen = isPortable ? portableName : setupName;
+          pendingDownloadUrl = `https://github.com/${repo}/releases/download/v${latestVersion}/${encodeURIComponent(chosen)}`;
+          pendingAssetName = chosen;
+          emitUpdateStatus({
+            phase: 'available',
+            latestVersion,
+            releaseUrl,
+            message: `Version ${latestVersion} available!`,
+          });
+          if (allowAutoDownload && autoUpdateEnabled && process.platform === 'win32') {
+            void downloadLatestUpdate();
+          }
+          return updateState;
+        }
+        return emitUpdateStatus({
+          phase: 'up-to-date',
+          latestVersion,
+          releaseUrl,
+          message: `You are up to date (v${app.getVersion()}).`,
+        });
+      }
+    } catch {
+      // Continue cleanly
+    }
+  }
+
+  return emitUpdateStatus({
+    phase: 'error',
+    message:
+      'Could not reach public releases yet (source repo can stay Private — publish installers to purrdesk-releases).',
+  });
 }
 
 function scheduleUpdateChecks() {

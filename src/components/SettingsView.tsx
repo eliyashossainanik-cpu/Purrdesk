@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import {
   AppWindow,
   Download,
@@ -25,6 +25,7 @@ import type {
 } from '../types/mokataps';
 import type { UpdateStatusPayload } from '../types/electron';
 import { downloadBrowserExtensionZip } from '../utils/extensionBundle';
+import { getAndroidFocusShield } from '../utils/androidBridge';
 import { clampMinutes, normalizeDomain } from '../utils/logic';
 import { PWAInstallButton } from './PWAInstallButton';
 
@@ -71,6 +72,24 @@ export function SettingsView({
   const [resetConfirm, setResetConfirm] = useState(false);
   const [zipFeedback, setZipFeedback] = useState<string | null>(null);
   const [petNote, setPetNote] = useState<string | null>(null);
+  const [androidEnabled, setAndroidEnabled] = useState<boolean | null>(null);
+  const androidShield = getAndroidFocusShield();
+
+  const refreshAndroidShieldStatus = () => {
+    if (!androidShield) return;
+    void androidShield.getStatus().then((res) => setAndroidEnabled(res.accessibilityEnabled));
+  };
+
+  useEffect(() => {
+    if (!androidShield) return;
+    refreshAndroidShieldStatus();
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') refreshAndroidShieldStatus();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [Boolean(androidShield)]);
 
   const isLocked = settings.strictFocusGuard && timerRunning;
 
@@ -343,7 +362,7 @@ export function SettingsView({
               </button>
             )}
             <a
-              href="https://github.com/eliyashossainanik-cpu/Purrdesk/releases"
+              href={updateStatus.releaseUrl || 'https://github.com/eliyashossainanik-cpu/purrdesk-releases/releases'}
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-soft border border-warm text-xs font-semibold text-ink hover:border-accent transition-colors"
@@ -630,9 +649,44 @@ export function SettingsView({
                   </span>
                 ))}
               </div>
-              <p className="text-[11px] text-ink-muted leading-relaxed">
-                Android note: blocking other apps system-wide on a phone requires a native Android Accessibility/UsageStats permission, so on mobile PurrDesk focuses on your in-app shield &amp; Strict Lock timer.
-              </p>
+              {androidShield ? (
+                <div className="rounded-xl border border-warm bg-canvas p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                  <div className="space-y-0.5">
+                    <span className="block text-xs font-bold text-ink">
+                      Native Kotlin Android Focus Shield{' '}
+                      <span className={androidEnabled ? 'text-[#4A8258]' : 'text-accent'}>
+                        ({androidEnabled ? 'Active' : 'Permission needed'})
+                      </span>
+                    </span>
+                    <span className="block text-[11px] text-ink-soft leading-snug">
+                      Only closes listed apps while Focus or Stopwatch is running. Privacy-safe: never reads screen text or keystrokes.
+                    </span>
+                  </div>
+                  <div className="flex gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void androidShield.openAccessibilitySettings();
+                        window.setTimeout(refreshAndroidShieldStatus, 1500);
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-accent text-white text-xs font-semibold cursor-pointer"
+                    >
+                      {androidEnabled ? 'Manage permission' : 'Enable Android Shield'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={refreshAndroidShieldStatus}
+                      className="px-2.5 py-1.5 rounded-lg bg-soft border border-warm text-xs font-semibold text-ink cursor-pointer"
+                    >
+                      Check
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <p className="text-[11px] text-ink-muted leading-relaxed">
+                  Android APK includes a native Kotlin <span className="font-mono-tabular">AccessibilityService</span> Focus Shield — install the APK and turn on <strong>PurrDesk Focus Shield</strong> in Android Accessibility settings (never reads screen text or keystrokes).
+                </p>
+              )}
             </div>
           )}
         </div>

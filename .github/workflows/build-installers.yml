@@ -112,6 +112,7 @@ jobs:
             npx cap add android
           fi
           npx cap sync android
+          node native-android/apply-native-android.mjs
           for dir in mipmap-mdpi mipmap-hdpi mipmap-xhdpi mipmap-xxhdpi mipmap-xxxhdpi; do
             if [ -d "resources/android-icons/$dir" ]; then
               mkdir -p "android/app/src/main/res/$dir"
@@ -156,13 +157,58 @@ jobs:
           name: PurrDesk-Android-APK
           path: dist-release
 
-      - name: Rename Android APK clearly
+      - name: Rename Android APK & generate latest.json update manifest
         run: |
+          VERSION="2.0.${{ github.run_number }}"
           if [ -f "dist-release/app-debug.apk" ]; then
-            mv dist-release/app-debug.apk "dist-release/PurrDesk-Android-v2.0.${{ github.run_number }}.apk"
+            mv dist-release/app-debug.apk "dist-release/PurrDesk-Android-v${VERSION}.apk"
           fi
+          TARGET_REPO="${{ secrets.RELEASES_TOKEN != '' && 'eliyashossainanik-cpu/purrdesk-releases' || github.repository }}"
+          VERSION="$VERSION" TARGET_REPO="$TARGET_REPO" node -e '
+            const fs = require("fs");
+            const files = fs.readdirSync("dist-release");
+            const v = process.env.VERSION;
+            const repo = process.env.TARGET_REPO;
+            const setupFile = files.find((f) => /setup.*\.exe$/i.test(f)) || "";
+            const portableFile = files.find((f) => /\.exe$/i.test(f) && !/setup/i.test(f)) || "";
+            const apkFile = files.find((f) => /\.apk$/i.test(f)) || "";
+            const base = `https://github.com/${repo}/releases/download/v${v}`;
+            const manifest = {
+              version: v,
+              tag: `v${v}`,
+              releaseUrl: `https://github.com/${repo}/releases/tag/v${v}`,
+              setupFile,
+              setupUrl: setupFile ? `${base}/${encodeURIComponent(setupFile)}` : "",
+              portableFile,
+              portableUrl: portableFile ? `${base}/${encodeURIComponent(portableFile)}` : "",
+              apkFile,
+              apkUrl: apkFile ? `${base}/${encodeURIComponent(apkFile)}` : "",
+            };
+            fs.writeFileSync("dist-release/latest.json", JSON.stringify(manifest, null, 2));
+            console.log("Generated latest.json:", manifest);
+          '
 
-      - name: Publish GitHub Release (powers in-app auto-updater)
+      - name: Publish installers to public releases-only repo (keeps source code PRIVATE)
+        if: ${{ secrets.RELEASES_TOKEN != '' }}
+        uses: softprops/action-gh-release@v2
+        with:
+          repository: eliyashossainanik-cpu/purrdesk-releases
+          token: ${{ secrets.RELEASES_TOKEN }}
+          tag_name: v2.0.${{ github.run_number }}
+          name: PurrDesk v2.0.${{ github.run_number }}
+          make_latest: true
+          generate_release_notes: false
+          files: |
+            dist-release/*.exe
+            dist-release/*.apk
+            dist-release/latest.json
+          body: |
+            Compiled installers only — source code stays private.
+            Installed **PurrDesk.exe** apps auto-update directly from `latest.json`.
+            Developed by Eliyas Hossain Anik — https://eliyasha.netlify.app
+
+      - name: Publish GitHub Release on current repo (fallback if RELEASES_TOKEN not set)
+        if: ${{ secrets.RELEASES_TOKEN == '' }}
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v2.0.${{ github.run_number }}
@@ -172,7 +218,8 @@ jobs:
           files: |
             dist-release/*.exe
             dist-release/*.apk
+            dist-release/latest.json
           body: |
             Automatic release built from GitHub Actions.
-            Installed **PurrDesk.exe** apps automatically detect and download this update in the background!
+            Installed **PurrDesk.exe** apps auto-update directly from `latest.json`.
             Developed by Eliyas Hossain Anik — https://eliyasha.netlify.app

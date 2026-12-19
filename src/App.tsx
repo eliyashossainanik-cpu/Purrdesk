@@ -18,6 +18,7 @@ import type {
 } from './types/mokataps';
 import type { UpdateStatusPayload } from './types/electron';
 import { audioEngine } from './utils/audio';
+import { getAndroidFocusShield } from './utils/androidBridge';
 import {
   classifyTypingFlow,
   createSeedMlModel,
@@ -276,6 +277,50 @@ export default function App() {
     if (!api) return;
     void api.setAutoUpdate(state.settings.autoCheckUpdates);
   }, [state.settings.autoCheckUpdates]);
+
+  // Sync native Kotlin Android Focus Shield AccessibilityService when running inside Android APK
+  useEffect(() => {
+    const androidShield = getAndroidFocusShield();
+    if (!androidShield) return;
+    const active =
+      timerRunning &&
+      isFocusWorkMode(state.timerMode) &&
+      state.settings.focusGuardEnabled;
+    void androidShield.setGuardState({
+      active,
+      apps: state.settings.blockedApps,
+    });
+  }, [timerRunning, state.timerMode, state.settings.focusGuardEnabled, state.settings.blockedApps]);
+
+  useEffect(() => {
+    const androidShield = getAndroidFocusShield();
+    if (!androidShield) return;
+    const syncSwats = () => {
+      void androidShield.consumePendingSwats().then(({ swats }) => {
+        if (!Array.isArray(swats) || swats.length === 0) return;
+        setState((prev) => ({
+          ...prev,
+          tabsSwattedToday: prev.tabsSwattedToday + swats.length,
+          swatLog: [
+            ...swats.map((s) => ({
+              id: `android-${s.at}-${s.target}`,
+              target: s.target,
+              kind: 'app' as const,
+              at: s.at,
+            })),
+            ...prev.swatLog,
+          ].slice(0, 20),
+        }));
+        const latest = swats[swats.length - 1];
+        if (latest) {
+          showToast(`Bap! Android Shield closed ${latest.target} during focus.`);
+        }
+      });
+    };
+    syncSwats();
+    document.addEventListener('visibilitychange', syncSwats);
+    return () => document.removeEventListener('visibilitychange', syncSwats);
+  }, [showToast]);
 
   // Sync ambient Web Audio mixer (optionally gated to active Focus sessions only)
   useEffect(() => {
