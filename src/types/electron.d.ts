@@ -13,6 +13,7 @@ export interface PetSyncPayload {
   timerMode: TimerMode;
   activeTaskTitle: string | null;
   showDesktopPet: boolean;
+  hideOnFullscreen?: boolean;
   theme: string;
   purrOnPat: boolean;
 }

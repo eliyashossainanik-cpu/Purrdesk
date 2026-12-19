@@ -173,6 +173,46 @@ export function SoundsView({
             </div>
           </div>
 
+          {/* Active Sound Sliders (mirrors MokaTaps top mixer) */}
+          {activeSounds.length > 0 && (
+            <div className="bg-surface rounded-2xl border border-warm p-3.5 space-y-2.5">
+              {activeSounds.map((id) => {
+                const spec = SOUNDS.find((s) => s.id === id);
+                if (!spec) return null;
+                return (
+                  <div key={id} className="flex items-center gap-3">
+                    <span className="w-7 h-7 rounded-full bg-accent-soft text-accent flex items-center justify-center shrink-0">
+                      <SoundIcon id={id} className="w-3.5 h-3.5" />
+                    </span>
+                    <span className="text-xs font-bold text-ink w-24 truncate shrink-0">
+                      {spec.name}
+                    </span>
+                    <input
+                      type="range"
+                      min={5}
+                      max={100}
+                      value={soundLevels[id] ?? 60}
+                      onChange={(e) => onSetSoundLevel(id, Number(e.target.value))}
+                      aria-label={`${spec.name} mix level`}
+                      className="flex-1 moka-slider"
+                    />
+                    <span className="font-mono-tabular text-[11px] font-semibold text-ink-soft w-8 text-right shrink-0">
+                      {soundLevels[id] ?? 60}%
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onToggleSound(id)}
+                      aria-label={`Remove ${spec.name}`}
+                      className="text-ink-muted hover:text-accent text-xs font-bold px-1 cursor-pointer"
+                    >
+                      ×
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
           {/* 6 One-Tap Mixes */}
           <div className="space-y-2.5">
             <p className="text-xs font-bold uppercase tracking-wide text-ink-muted">Mixes</p>

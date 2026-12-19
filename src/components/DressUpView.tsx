@@ -44,6 +44,10 @@ interface DressUpViewProps {
   onSelectTask: (id: string) => void;
   onCompleteTask: (id: string) => void;
   onAddTask: (title: string) => void;
+  showDesktopPet: boolean;
+  hideOnFullscreen: boolean;
+  onToggleDesktopPet: (next: boolean) => void;
+  onToggleHideOnFullscreen: (next: boolean) => void;
 }
 
 function CoatAvatar({ coatId }: { coatId: CoatId }) {
@@ -94,6 +98,10 @@ export function DressUpView({
   onSelectTask,
   onCompleteTask,
   onAddTask,
+  showDesktopPet,
+  hideOnFullscreen,
+  onToggleDesktopPet,
+  onToggleHideOnFullscreen,
 }: DressUpViewProps) {
   const [category, setCategory] = useState<AccessoryCategory>('hats');
   const currentCoat = COATS.find((c) => c.id === style.coat) ?? COATS[0];
@@ -356,6 +364,29 @@ export function DressUpView({
                   </button>
                 ))}
             </div>
+          </div>
+
+          {/* DESKTOP quick controls matching MokaTaps Dress Up */}
+          <div className="bg-surface rounded-2xl border border-warm p-4 space-y-2.5">
+            <p className="text-[11px] font-bold uppercase tracking-wide text-ink-muted">Desktop</p>
+            <label className="flex items-center justify-between text-xs font-semibold text-ink cursor-pointer">
+              <span>Show the cat on your desktop</span>
+              <input
+                type="checkbox"
+                checked={showDesktopPet}
+                onChange={(e) => onToggleDesktopPet(e.target.checked)}
+                className="w-4 h-4 accent-[var(--accent)]"
+              />
+            </label>
+            <label className="flex items-center justify-between text-xs font-semibold text-ink cursor-pointer">
+              <span>Hide during full-screen apps</span>
+              <input
+                type="checkbox"
+                checked={hideOnFullscreen}
+                onChange={(e) => onToggleHideOnFullscreen(e.target.checked)}
+                className="w-4 h-4 accent-[var(--accent)]"
+              />
+            </label>
           </div>
         </div>
       </div>

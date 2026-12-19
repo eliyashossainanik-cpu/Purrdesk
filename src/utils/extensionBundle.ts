@@ -238,8 +238,16 @@ async function guardTab(tabId, url) {
   const hit = matchBlocked(url, state.sites);
   if (hit) {
     await reportSwat(hit);
-    const dest = chrome.runtime.getURL('blocked.html?site=' + encodeURIComponent(hit));
-    chrome.tabs.update(tabId, { url: dest }).catch(() => {});
+    const { autoCloseTab } = await chrome.storage.local.get({ autoCloseTab: true });
+    if (autoCloseTab) {
+      chrome.tabs.remove(tabId).catch(() => {
+        const dest = chrome.runtime.getURL('blocked.html?site=' + encodeURIComponent(hit));
+        chrome.tabs.update(tabId, { url: dest }).catch(() => {});
+      });
+    } else {
+      const dest = chrome.runtime.getURL('blocked.html?site=' + encodeURIComponent(hit));
+      chrome.tabs.update(tabId, { url: dest }).catch(() => {});
+    }
   }
 }
 
@@ -279,6 +287,10 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     syncWithDesktop().then((s) => sendResponse(s));
     return true;
   }
+  if (msg && msg.type === 'swat-hit' && msg.site) {
+    reportSwat(normalize(msg.site));
+    sendResponse({ ok: true });
+  }
 });`;
 
   const blockedHtml = `<!doctype html>
@@ -317,7 +329,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   const blockedJs = `const params = new URLSearchParams(location.search);
 const site = params.get('site');
 if (site) document.getElementById('site').textContent = site;
-document.getElementById('backBtn').addEventListener('click', () => {
+function closeSelf() {
   chrome.tabs.getCurrent((tab) => {
     if (tab && tab.id) {
       chrome.tabs.remove(tab.id).catch(() => window.close());
@@ -327,7 +339,14 @@ document.getElementById('backBtn').addEventListener('click', () => {
       window.close();
     }
   });
-});`;
+}
+chrome.runtime.sendMessage({ type: 'swat-hit', site: site || 'distracting site' });
+chrome.storage.local.get({ autoCloseTab: true }, ({ autoCloseTab }) => {
+  if (autoCloseTab) {
+    setTimeout(closeSelf, 80);
+  }
+});
+document.getElementById('backBtn').addEventListener('click', closeSelf);`;
 
   const popupHtml = `<!doctype html>
 <html lang="en">
@@ -355,6 +374,10 @@ document.getElementById('backBtn').addEventListener('click', () => {
   <div id="pill" class="pill idle">Checking desktop app...</div>
   <p id="status">Only blocks websites while your PurrDesk Focus timer is running.</p>
   <ul id="list"></ul>
+  <label style="display:flex;align-items:center;gap:8px;font-size:12px;font-weight:600;margin:0 0 10px;cursor:pointer;">
+    <input type="checkbox" id="autoCloseToggle" />
+    Auto-close distracted tab immediately
+  </label>
   <button id="syncBtn">Refresh connection</button>
   <div class="foot">by Eliyas Hossain Anik</div>
   <script src="popup.js"></script>
@@ -365,6 +388,7 @@ document.getElementById('backBtn').addEventListener('click', () => {
 const statusEl = document.getElementById('status');
 const listEl = document.getElementById('list');
 const syncBtn = document.getElementById('syncBtn');
+const autoCloseToggle = document.getElementById('autoCloseToggle');
 
 function fmt(sec) {
   const m = Math.floor(sec / 60);
@@ -373,12 +397,14 @@ function fmt(sec) {
 }
 
 async function render() {
-  const { connected, active, secondsLeft, sites } = await chrome.storage.local.get({
+  const { connected, active, secondsLeft, sites, autoCloseTab } = await chrome.storage.local.get({
     connected: false,
     active: false,
     secondsLeft: 0,
     sites: [],
+    autoCloseTab: true,
   });
+  if (autoCloseToggle) autoCloseToggle.checked = Boolean(autoCloseTab);
   listEl.innerHTML = '';
   sites.forEach((s) => {
     const li = document.createElement('li');
@@ -399,6 +425,12 @@ async function render() {
     pillEl.textContent = 'Desktop app not running';
     statusEl.textContent = 'Open PurrDesk.exe and start Focus to activate blocking.';
   }
+}
+
+if (autoCloseToggle) {
+  autoCloseToggle.addEventListener('change', () => {
+    chrome.storage.local.set({ autoCloseTab: autoCloseToggle.checked });
+  });
 }
 
 syncBtn.addEventListener('click', () => {

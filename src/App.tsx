@@ -84,6 +84,7 @@ export default function App() {
         onlySoundsDuringFocus:
           loaded.settings?.onlySoundsDuringFocus ?? defaults.settings.onlySoundsDuringFocus,
         showDesktopPet: loaded.settings?.showDesktopPet ?? defaults.settings.showDesktopPet,
+        hideOnFullscreen: loaded.settings?.hideOnFullscreen ?? defaults.settings.hideOnFullscreen,
         autoCheckUpdates: loaded.settings?.autoCheckUpdates ?? defaults.settings.autoCheckUpdates,
         theme: loaded.settings?.theme ?? defaults.settings.theme,
       },
@@ -208,6 +209,7 @@ export default function App() {
       timerMode: state.timerMode,
       activeTaskTitle: currentTask?.title ?? null,
       showDesktopPet: state.settings.showDesktopPet,
+      hideOnFullscreen: state.settings.hideOnFullscreen,
       theme: state.settings.theme,
       purrOnPat: state.settings.purrOnPat,
     });
@@ -219,6 +221,7 @@ export default function App() {
     timerRunning,
     state.timerMode,
     state.settings.showDesktopPet,
+    state.settings.hideOnFullscreen,
     state.settings.theme,
     state.settings.purrOnPat,
   ]);
@@ -821,6 +824,13 @@ export default function App() {
             onSelectTask={(id) => setState((prev) => ({ ...prev, activeTaskId: id }))}
             onCompleteTask={handleToggleDoneTask}
             onAddTask={handleAddTask}
+            showDesktopPet={state.settings.showDesktopPet}
+            hideOnFullscreen={state.settings.hideOnFullscreen}
+            onToggleDesktopPet={(next) => {
+              handleUpdateSettings({ showDesktopPet: next });
+              if (isDesktopApp) void window.purrdeskDesktop?.setPetVisible(next);
+            }}
+            onToggleHideOnFullscreen={(next) => handleUpdateSettings({ hideOnFullscreen: next })}
           />
         )}
 

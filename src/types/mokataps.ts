@@ -197,6 +197,7 @@ export interface AppSettings {
   osAppGuardEnabled: boolean;
   onlySoundsDuringFocus: boolean;
   showDesktopPet: boolean;
+  hideOnFullscreen: boolean;
   autoCheckUpdates: boolean;
   blockedSites: string[];
   blockedApps: string[];

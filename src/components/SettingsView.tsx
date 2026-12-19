@@ -230,6 +230,15 @@ export function SettingsView({
               Test paw swat
             </button>
           </div>
+          <label className="flex items-center justify-between text-xs font-semibold text-ink-soft cursor-pointer pt-1 border-t border-warm/70">
+            <span>Hide floating cat during full-screen apps &amp; videos</span>
+            <input
+              type="checkbox"
+              checked={settings.hideOnFullscreen}
+              onChange={(e) => onUpdateSettings({ hideOnFullscreen: e.target.checked })}
+              className="w-4 h-4 accent-[var(--accent)]"
+            />
+          </label>
           {petNote && (
             <p className="text-xs font-semibold text-accent" role="status">
               {petNote}

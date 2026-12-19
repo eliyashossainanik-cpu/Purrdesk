@@ -42,6 +42,9 @@ let guardTimer = null;
 let isQuitting = false;
 let latestPetState = null;
 let petEnabled = true;
+let hideOnFullscreen = true;
+let hiddenForFullscreen = false;
+let fullscreenTimer = null;
 let autoUpdateEnabled = true;
 let updateTimer = null;
 let updateState = {
@@ -405,13 +408,70 @@ ipcMain.handle('purrdesk:setGuardState', (_event, payload) => {
   return { ok: true, supported: process.platform === 'win32', count: safeApps.length };
 });
 
+function checkFullscreenWindow() {
+  if (process.platform !== 'win32' || !hideOnFullscreen || !petEnabled) return;
+  if (!petWin || petWin.isDestroyed()) return;
+  const psScript = `
+Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public struct RECT { public int L, T, R, B; }
+public class FS {
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll")] public static extern int GetSystemMetrics(int n);
+  [DllImport("user32.dll")] public static extern IntPtr GetShellWindow();
+  [DllImport("user32.dll")] public static extern IntPtr GetDesktopWindow();
+}
+"@
+$h = [FS]::GetForegroundWindow()
+if ($h -eq [IntPtr]::Zero -or $h -eq [FS]::GetShellWindow() -or $h -eq [FS]::GetDesktopWindow()) { "0"; exit }
+$r = New-Object RECT
+[FS]::GetWindowRect($h, [ref]$r) | Out-Null
+$w = [FS]::GetSystemMetrics(0)
+$ht = [FS]::GetSystemMetrics(1)
+if ($r.L -le 0 -and $r.T -le 0 -and ($r.R - $r.L) -ge $w -and ($r.B - $r.T) -ge $ht) { "1" } else { "0" }
+`;
+  execFile('powershell', ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', psScript], { windowsHide: true, timeout: 2500 }, (err, stdout) => {
+    if (err || !petWin || petWin.isDestroyed()) return;
+    const isFs = String(stdout || '').trim() === '1';
+    if (isFs && petWin.isVisible()) {
+      hiddenForFullscreen = true;
+      petWin.hide();
+    } else if (!isFs && hiddenForFullscreen && petEnabled) {
+      hiddenForFullscreen = false;
+      petWin.showInactive();
+      petWin.setAlwaysOnTop(true, 'screen-saver');
+    }
+  });
+}
+
+function syncFullscreenLoop() {
+  if (fullscreenTimer) {
+    clearInterval(fullscreenTimer);
+    fullscreenTimer = null;
+  }
+  if (process.platform === 'win32' && hideOnFullscreen && petEnabled) {
+    fullscreenTimer = setInterval(checkFullscreenWindow, 3500);
+  } else if (hiddenForFullscreen && petEnabled && petWin && !petWin.isDestroyed()) {
+    hiddenForFullscreen = false;
+    petWin.showInactive();
+    petWin.setAlwaysOnTop(true, 'screen-saver');
+  }
+}
+
 ipcMain.handle('purrdesk:syncState', (_event, payload) => {
   latestPetState = payload;
   if (typeof payload?.showDesktopPet === 'boolean') {
     petEnabled = payload.showDesktopPet;
     if (!petEnabled && petWin && !petWin.isDestroyed()) {
+      hiddenForFullscreen = false;
       petWin.hide();
     }
+  }
+  if (typeof payload?.hideOnFullscreen === 'boolean' && payload.hideOnFullscreen !== hideOnFullscreen) {
+    hideOnFullscreen = payload.hideOnFullscreen;
+    syncFullscreenLoop();
   }
   if (petWin && !petWin.isDestroyed()) {
     petWin.webContents.send('purrdesk:petState', payload);
@@ -734,6 +794,7 @@ app.whenReady().then(() => {
   createMainWindow();
   createPetWindow();
   createTray();
+  syncFullscreenLoop();
   scheduleUpdateChecks();
 
   app.on('activate', () => {
@@ -748,6 +809,7 @@ app.whenReady().then(() => {
 app.on('before-quit', () => {
   isQuitting = true;
   if (guardTimer) clearInterval(guardTimer);
+  if (fullscreenTimer) clearInterval(fullscreenTimer);
   if (updateTimer) clearInterval(updateTimer);
   if (bridgeServer) {
     try {
