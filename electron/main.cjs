@@ -566,7 +566,7 @@ function fetchHttpsWithRedirects(urlStr, redirectsLeft = 5) {
       {
         headers: {
           'User-Agent': `PurrDesk/${app.getVersion()}`,
-          Accept: 'application/vnd.github+json',
+          Accept: '*/*',
         },
         timeout: 15000,
       },
@@ -610,10 +610,28 @@ async function downloadLatestUpdate() {
 
   try {
     fs.mkdirSync(dir, { recursive: true });
-    const res = await fetchHttpsWithRedirects(pendingDownloadUrl, 6);
-    if (!res.statusCode || res.statusCode < 200 || res.statusCode >= 300) {
-      res.resume();
-      throw new Error(`Download failed (HTTP ${res.statusCode || 'unknown'}).`);
+    // Try primary URL plus GitHub's space-to-dot and hyphen normalized fallbacks to prevent HTTP 404
+    const candidateUrls = Array.from(
+      new Set([
+        pendingDownloadUrl,
+        pendingDownloadUrl.replace(/%20/g, '.'),
+        pendingDownloadUrl.replace(/%20/g, '-'),
+      ]),
+    ).filter((u) => isAllowedUpdateUrl(u));
+
+    let res = null;
+    let lastStatus = 'unknown';
+    for (const url of candidateUrls) {
+      const attempt = await fetchHttpsWithRedirects(url, 6);
+      if (attempt.statusCode && attempt.statusCode >= 200 && attempt.statusCode < 300) {
+        res = attempt;
+        break;
+      }
+      lastStatus = String(attempt.statusCode || 'unknown');
+      attempt.resume();
+    }
+    if (!res) {
+      throw new Error(`Download failed (HTTP ${lastStatus}).`);
     }
 
     const totalBytes = Number(res.headers['content-length'] || 0);
@@ -767,10 +785,10 @@ async function checkForUpdates(allowAutoDownload = true) {
         const latestVersion = match[1];
         const releaseUrl = redir.location;
         if (isNewerVersion(latestVersion, app.getVersion())) {
-          const setupName = `PurrDesk Setup ${latestVersion}.exe`;
-          const portableName = `PurrDesk ${latestVersion}.exe`;
+          const setupName = `PurrDesk-Setup-${latestVersion}.exe`;
+          const portableName = `PurrDesk-Portable-${latestVersion}.exe`;
           const chosen = isPortable ? portableName : setupName;
-          pendingDownloadUrl = `https://github.com/${repo}/releases/download/v${latestVersion}/${encodeURIComponent(chosen)}`;
+          pendingDownloadUrl = `https://github.com/${repo}/releases/download/v${latestVersion}/${chosen}`;
           pendingAssetName = chosen;
           emitUpdateStatus({
             phase: 'available',

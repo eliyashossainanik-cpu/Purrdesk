@@ -159,12 +159,27 @@ jobs:
           name: PurrDesk-Android-APK
           path: dist-release
 
-      - name: Rename Android APK & generate latest.json update manifest
+      - name: Rename installers to space-free names & generate latest.json update manifest
         run: |
           VERSION="2.0.${{ github.run_number }}"
           if [ -f "dist-release/app-debug.apk" ]; then
             mv dist-release/app-debug.apk "dist-release/PurrDesk-Android-v${VERSION}.apk"
           fi
+          # GitHub Releases rewrites spaces to dots (.) in uploaded filenames, which breaks URLs with %20.
+          # Always normalize EXE filenames to hyphenated, space-free names before writing latest.json & uploading!
+          for f in dist-release/*.exe; do
+            [ -f "$f" ] || continue
+            base="$(basename "$f")"
+            if echo "$base" | grep -qi "setup"; then
+              if [ "$base" != "PurrDesk-Setup-${VERSION}.exe" ]; then
+                mv "$f" "dist-release/PurrDesk-Setup-${VERSION}.exe"
+              fi
+            else
+              if [ "$base" != "PurrDesk-Portable-${VERSION}.exe" ]; then
+                mv "$f" "dist-release/PurrDesk-Portable-${VERSION}.exe"
+              fi
+            fi
+          done
           if [ -n "$RELEASES_TOKEN" ]; then
             TARGET_REPO="eliyashossainanik-cpu/purrdesk-releases"
           else
@@ -184,11 +199,11 @@ jobs:
               tag: `v${v}`,
               releaseUrl: `https://github.com/${repo}/releases/tag/v${v}`,
               setupFile,
-              setupUrl: setupFile ? `${base}/${encodeURIComponent(setupFile)}` : "",
+              setupUrl: setupFile ? `${base}/${setupFile}` : "",
               portableFile,
-              portableUrl: portableFile ? `${base}/${encodeURIComponent(portableFile)}` : "",
+              portableUrl: portableFile ? `${base}/${portableFile}` : "",
               apkFile,
-              apkUrl: apkFile ? `${base}/${encodeURIComponent(apkFile)}` : "",
+              apkUrl: apkFile ? `${base}/${apkFile}` : "",
             };
             fs.writeFileSync("dist-release/latest.json", JSON.stringify(manifest, null, 2));
             console.log("Generated latest.json:", manifest);
