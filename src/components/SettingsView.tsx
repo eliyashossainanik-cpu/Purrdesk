@@ -142,7 +142,7 @@ export function SettingsView({
   const handleDownloadExtension = async () => {
     await downloadBrowserExtensionZip(settings.blockedSites);
     setZipFeedback(
-      'Downloaded PurrDesk-Browser-Blocker-v2.zip! Remove the old extension first, then load this unpacked folder in chrome://extensions.',
+      'Downloaded PurrDesk-Browser-Blocker-v2.1.zip! Remove the old extension first, then load this unpacked folder in chrome://extensions.',
     );
     window.setTimeout(() => setZipFeedback(null), 6500);
   };
@@ -695,7 +695,7 @@ export function SettingsView({
         <div className="rounded-xl bg-soft/70 border border-warm p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="space-y-0.5">
             <h3 className="font-display text-sm font-semibold text-ink">
-              Focus-Only Browser Blocker Extension v2.0 (Chrome / Edge / Brave)
+              Focus-Only Browser Blocker Extension v2.1 (Chrome / Edge / Brave)
             </h3>
             <p className="text-xs text-ink-soft leading-snug">
               Connects locally to <span className="font-mono-tabular">127.0.0.1:47321</span> (zero internet) and <strong>ONLY blocks your {settings.blockedSites.length} sites while the Focus timer is running</strong>. When paused, on break, or closed, all websites work normally. Opening a blocked site triggers the floating cat paw swat!
@@ -707,7 +707,7 @@ export function SettingsView({
             className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-ink text-canvas text-xs font-semibold hover:bg-accent transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
-            Download Extension v2 (.zip)
+            Download Extension v2.1 (.zip)
           </button>
         </div>
 

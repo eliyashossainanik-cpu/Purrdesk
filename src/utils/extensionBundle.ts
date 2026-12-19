@@ -415,7 +415,7 @@ document.getElementById('backBtn').addEventListener('click', closeSelf);`;
 <body>
   <div class="head">
     ${includeIcon ? '<img src="icon128.png" alt="" />' : ''}
-    <h2>PurrDesk Shield v2</h2>
+    <h2>PurrDesk Shield v2.1</h2>
   </div>
   <div id="pill" class="pill idle">Checking desktop app...</div>
   <p id="status">Only blocks websites while your PurrDesk Focus timer is running.</p>
@@ -485,7 +485,7 @@ syncBtn.addEventListener('click', () => {
 
 chrome.runtime.sendMessage({ type: 'sync-now' }, () => render());`;
 
-  const readme = `PurrDesk Focus-Only Browser Blocker v2.0 (Chrome / Edge / Brave)
+  const readme = `PurrDesk Focus-Only Browser Blocker v2.1 (Chrome / Edge / Brave)
 =================================================================
 HOW IT WORKS:
 - Connects ONLY to your local PurrDesk.exe (http://127.0.0.1:47321 — zero internet!).
@@ -541,7 +541,7 @@ export async function downloadBrowserExtensionZip(blockedSites: string[]): Promi
   const url = URL.createObjectURL(zipBlob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = 'PurrDesk-Browser-Blocker-v2.zip';
+  a.download = 'PurrDesk-Browser-Blocker-v2.1.zip';
   document.body.appendChild(a);
   a.click();
   a.remove();
