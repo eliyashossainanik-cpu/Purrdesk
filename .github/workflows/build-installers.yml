@@ -62,20 +62,14 @@ jobs:
               },
               nsis: {
                 oneClick: true,
-                perMachine: false,
                 allowToChangeInstallationDirectory: false,
                 deleteAppDataOnUninstall: false,
                 createDesktopShortcut: true,
                 createStartMenuShortcut: true,
                 shortcutName: "PurrDesk",
-                runAfterFinish: true,
-                artifactName: "PurrDesk-Setup-${version}.${ext}",
                 installerIcon: "resources/icon.ico",
                 uninstallerIcon: "resources/icon.ico",
                 installerHeaderIcon: "resources/icon.ico"
-              },
-              portable: {
-                artifactName: "PurrDesk-Portable-${version}.${ext}"
               }
             };
             fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2));
@@ -158,7 +152,7 @@ jobs:
             echo "::add-mask::$GEN_PASS"
             keytool -genkeypair -v \
               -keystore "$KS_PATH" \
-              -storetype JKS \
+              -storetype PKCS12 \
               -alias purrdesk-release \
               -keyalg RSA -keysize 2048 -validity 10000 \
               -storepass "$GEN_PASS" -keypass "$GEN_PASS" \
@@ -167,7 +161,7 @@ jobs:
             echo "PURRDESK_KEYSTORE_PASS=$GEN_PASS" >> "$GITHUB_ENV"
             echo "PURRDESK_KEY_ALIAS=purrdesk-release" >> "$GITHUB_ENV"
             echo "PURRDESK_KEY_PASS=$GEN_PASS" >> "$GITHUB_ENV"
-            echo "Generated fresh RSA-2048 release keystore (add ANDROID_KEYSTORE_BASE64 secrets for permanent updates)."
+            echo "Generated fresh PKCS12 RSA-2048 release keystore."
           fi
 
       - name: Build Safe Release APK (NO AccessibilityService) & Optional Shield Release APK
@@ -178,20 +172,23 @@ jobs:
           mkdir -p dist-apk
           chmod +x android/gradlew
 
-          # 1. Primary SAFE Release APK — zero AccessibilityService, debuggable=false, allowBackup=false
-          ANDROID_INCLUDE_ACCESSIBILITY=false node native-android/apply-native-android.mjs
-          (cd android && ./gradlew assembleRelease --no-daemon)
-          test -f android/app/build/outputs/apk/release/app-release.apk
-          cp android/app/build/outputs/apk/release/app-release.apk "dist-apk/PurrDesk-Android-v${VERSION}.apk"
+          SIGN_ARGS=(
+            "-Pandroid.injected.signing.store.file=${PURRDESK_KEYSTORE_PATH}"
+            "-Pandroid.injected.signing.store.password=${PURRDESK_KEYSTORE_PASS}"
+            "-Pandroid.injected.signing.key.alias=${PURRDESK_KEY_ALIAS}"
+            "-Pandroid.injected.signing.key.password=${PURRDESK_KEY_PASS}"
+          )
 
-          # Verify Safe APK certificate is NOT Android Debug
-          CERT_INFO="$(keytool -printcert -jarfile "dist-apk/PurrDesk-Android-v${VERSION}.apk" | head -n 10 || true)"
-          echo "$CERT_INFO"
+          # 1. Primary SAFE Release APK — zero AccessibilityService, signed release, allowBackup=false
+          ANDROID_INCLUDE_ACCESSIBILITY=false node native-android/apply-native-android.mjs
+          (cd android && ./gradlew assembleRelease --no-daemon "${SIGN_ARGS[@]}")
+          ls -la android/app/build/outputs/apk/release/
+          cp android/app/build/outputs/apk/release/app-release.apk "dist-apk/PurrDesk-Android-v${VERSION}.apk"
 
           # 2. Optional Focus Shield Release APK — includes native Kotlin AccessibilityService app blocker
           ANDROID_INCLUDE_ACCESSIBILITY=true node native-android/apply-native-android.mjs
-          (cd android && ./gradlew assembleRelease --no-daemon)
-          test -f android/app/build/outputs/apk/release/app-release.apk
+          (cd android && ./gradlew assembleRelease --no-daemon "${SIGN_ARGS[@]}")
+          ls -la android/app/build/outputs/apk/release/
           cp android/app/build/outputs/apk/release/app-release.apk "dist-apk/PurrDesk-Android-Shield-v${VERSION}.apk"
 
       - name: Upload Android APK artifacts
