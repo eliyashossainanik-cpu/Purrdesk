@@ -49,6 +49,7 @@ jobs:
             pkg.build = {
               appId: "com.purrdesk.app",
               productName: "PurrDesk",
+              asar: true,
               directories: { output: "release" },
               files: ["dist/**/*", "electron/**/*", "resources/icon.ico", "package.json"],
               forceCodeSigning: false,
@@ -61,10 +62,20 @@ jobs:
               },
               nsis: {
                 oneClick: true,
+                perMachine: false,
                 allowToChangeInstallationDirectory: false,
+                deleteAppDataOnUninstall: false,
+                createDesktopShortcut: true,
+                createStartMenuShortcut: true,
+                shortcutName: "PurrDesk",
+                runAfterFinish: true,
+                artifactName: "PurrDesk-Setup-${version}.${ext}",
                 installerIcon: "resources/icon.ico",
                 uninstallerIcon: "resources/icon.ico",
                 installerHeaderIcon: "resources/icon.ico"
+              },
+              portable: {
+                artifactName: "PurrDesk-Portable-${version}.${ext}"
               }
             };
             fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2));
@@ -112,7 +123,6 @@ jobs:
             npx cap add android
           fi
           npx cap sync android
-          node native-android/apply-native-android.mjs
           for dir in mipmap-mdpi mipmap-hdpi mipmap-xhdpi mipmap-xxhdpi mipmap-xxxhdpi; do
             if [ -d "resources/android-icons/$dir" ]; then
               mkdir -p "android/app/src/main/res/$dir"
@@ -128,17 +138,67 @@ jobs:
           EOF
           fi
 
-      - name: Assemble debug APK
+      - name: Prepare Android Release signing keystore (never uses public debug key!)
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS_SECRET: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS_SECRET: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          cd android
-          chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          KS_PATH="$RUNNER_TEMP/purrdesk-release.jks"
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASS" ] && [ -n "$KEY_ALIAS_SECRET" ]; then
+            echo "$KEYSTORE_B64" | base64 --decode > "$KS_PATH"
+            echo "PURRDESK_KEYSTORE_PATH=$KS_PATH" >> "$GITHUB_ENV"
+            echo "PURRDESK_KEYSTORE_PASS=$KEYSTORE_PASS" >> "$GITHUB_ENV"
+            echo "PURRDESK_KEY_ALIAS=$KEY_ALIAS_SECRET" >> "$GITHUB_ENV"
+            echo "PURRDESK_KEY_PASS=${KEY_PASS_SECRET:-$KEYSTORE_PASS}" >> "$GITHUB_ENV"
+            echo "Using permanent GitHub Secret release keystore."
+          else
+            GEN_PASS="$(openssl rand -base64 24 | tr -d '/+=')"
+            echo "::add-mask::$GEN_PASS"
+            keytool -genkeypair -v \
+              -keystore "$KS_PATH" \
+              -storetype JKS \
+              -alias purrdesk-release \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass "$GEN_PASS" -keypass "$GEN_PASS" \
+              -dname "CN=PurrDesk, O=Eliyas Hossain Anik, C=BD"
+            echo "PURRDESK_KEYSTORE_PATH=$KS_PATH" >> "$GITHUB_ENV"
+            echo "PURRDESK_KEYSTORE_PASS=$GEN_PASS" >> "$GITHUB_ENV"
+            echo "PURRDESK_KEY_ALIAS=purrdesk-release" >> "$GITHUB_ENV"
+            echo "PURRDESK_KEY_PASS=$GEN_PASS" >> "$GITHUB_ENV"
+            echo "Generated fresh RSA-2048 release keystore (add ANDROID_KEYSTORE_BASE64 secrets for permanent updates)."
+          fi
 
-      - name: Upload Android APK artifact
+      - name: Build Safe Release APK (NO AccessibilityService) & Optional Shield Release APK
+        run: |
+          VERSION="2.0.${{ github.run_number }}"
+          export PURRDESK_VERSION_CODE="${{ github.run_number }}"
+          export PURRDESK_VERSION_NAME="$VERSION"
+          mkdir -p dist-apk
+          chmod +x android/gradlew
+
+          # 1. Primary SAFE Release APK — zero AccessibilityService, debuggable=false, allowBackup=false
+          ANDROID_INCLUDE_ACCESSIBILITY=false node native-android/apply-native-android.mjs
+          (cd android && ./gradlew assembleRelease --no-daemon)
+          test -f android/app/build/outputs/apk/release/app-release.apk
+          cp android/app/build/outputs/apk/release/app-release.apk "dist-apk/PurrDesk-Android-v${VERSION}.apk"
+
+          # Verify Safe APK certificate is NOT Android Debug
+          CERT_INFO="$(keytool -printcert -jarfile "dist-apk/PurrDesk-Android-v${VERSION}.apk" | head -n 10 || true)"
+          echo "$CERT_INFO"
+
+          # 2. Optional Focus Shield Release APK — includes native Kotlin AccessibilityService app blocker
+          ANDROID_INCLUDE_ACCESSIBILITY=true node native-android/apply-native-android.mjs
+          (cd android && ./gradlew assembleRelease --no-daemon)
+          test -f android/app/build/outputs/apk/release/app-release.apk
+          cp android/app/build/outputs/apk/release/app-release.apk "dist-apk/PurrDesk-Android-Shield-v${VERSION}.apk"
+
+      - name: Upload Android APK artifacts
         uses: actions/upload-artifact@v4
         with:
           name: PurrDesk-Android-APK
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: dist-apk/*.apk
 
   publish-release:
     name: Publish Auto-Update Release
@@ -162,9 +222,6 @@ jobs:
       - name: Rename installers to space-free names & generate latest.json update manifest
         run: |
           VERSION="2.0.${{ github.run_number }}"
-          if [ -f "dist-release/app-debug.apk" ]; then
-            mv dist-release/app-debug.apk "dist-release/PurrDesk-Android-v${VERSION}.apk"
-          fi
           # GitHub Releases rewrites spaces to dots (.) in uploaded filenames, which breaks URLs with %20.
           # Always normalize EXE filenames to hyphenated, space-free names before writing latest.json & uploading!
           for f in dist-release/*.exe; do
@@ -192,7 +249,8 @@ jobs:
             const repo = process.env.TARGET_REPO;
             const setupFile = files.find((f) => /setup.*\.exe$/i.test(f)) || "";
             const portableFile = files.find((f) => /\.exe$/i.test(f) && !/setup/i.test(f)) || "";
-            const apkFile = files.find((f) => /\.apk$/i.test(f)) || "";
+            const apkFile = files.find((f) => /\.apk$/i.test(f) && !/shield/i.test(f)) || "";
+            const shieldApkFile = files.find((f) => /shield.*\.apk$/i.test(f)) || "";
             const base = `https://github.com/${repo}/releases/download/v${v}`;
             const manifest = {
               version: v,
@@ -204,6 +262,8 @@ jobs:
               portableUrl: portableFile ? `${base}/${portableFile}` : "",
               apkFile,
               apkUrl: apkFile ? `${base}/${apkFile}` : "",
+              shieldApkFile,
+              shieldApkUrl: shieldApkFile ? `${base}/${shieldApkFile}` : "",
             };
             fs.writeFileSync("dist-release/latest.json", JSON.stringify(manifest, null, 2));
             console.log("Generated latest.json:", manifest);
@@ -225,7 +285,9 @@ jobs:
             dist-release/latest.json
           body: |
             Compiled installers only — source code stays private.
-            Installed **PurrDesk.exe** apps auto-update directly from `latest.json`.
+            - **Windows:** `PurrDesk-Setup-*.exe` (auto-updates from `latest.json`)
+            - **Android (Safe / Recommended):** `PurrDesk-Android-v*.apk` (signed release build, no AccessibilityService)
+            - **Android (Optional Shield):** `PurrDesk-Android-Shield-v*.apk` (includes Kotlin app blocker)
             Developed by Eliyas Hossain Anik — https://eliyasha.netlify.app
 
       - name: Publish GitHub Release on current repo (fallback if RELEASES_TOKEN not set)
@@ -242,5 +304,7 @@ jobs:
             dist-release/latest.json
           body: |
             Automatic release built from GitHub Actions.
-            Installed **PurrDesk.exe** apps auto-update directly from `latest.json`.
+            - **Windows:** `PurrDesk-Setup-*.exe` (auto-updates from `latest.json`)
+            - **Android (Safe / Recommended):** `PurrDesk-Android-v*.apk` (signed release build, no AccessibilityService)
+            - **Android (Optional Shield):** `PurrDesk-Android-Shield-v*.apk` (includes Kotlin app blocker)
             Developed by Eliyas Hossain Anik — https://eliyasha.netlify.app

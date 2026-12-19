@@ -46,8 +46,12 @@ interface DressUpViewProps {
   onAddTask: (title: string) => void;
   showDesktopPet: boolean;
   hideOnFullscreen: boolean;
+  clickThroughPet: boolean;
+  launchOnStartup: boolean;
   onToggleDesktopPet: (next: boolean) => void;
   onToggleHideOnFullscreen: (next: boolean) => void;
+  onToggleClickThroughPet: (next: boolean) => void;
+  onToggleLaunchOnStartup: (next: boolean) => void;
 }
 
 function CoatAvatar({ coatId }: { coatId: CoatId }) {
@@ -100,8 +104,12 @@ export function DressUpView({
   onAddTask,
   showDesktopPet,
   hideOnFullscreen,
+  clickThroughPet,
+  launchOnStartup,
   onToggleDesktopPet,
   onToggleHideOnFullscreen,
+  onToggleClickThroughPet,
+  onToggleLaunchOnStartup,
 }: DressUpViewProps) {
   const [category, setCategory] = useState<AccessoryCategory>('hats');
   const currentCoat = COATS.find((c) => c.id === style.coat) ?? COATS[0];
@@ -384,6 +392,24 @@ export function DressUpView({
                 type="checkbox"
                 checked={hideOnFullscreen}
                 onChange={(e) => onToggleHideOnFullscreen(e.target.checked)}
+                className="w-4 h-4 accent-[var(--accent)]"
+              />
+            </label>
+            <label className="flex items-center justify-between text-xs font-semibold text-ink cursor-pointer">
+              <span>Click-through floating cat (ghost mode)</span>
+              <input
+                type="checkbox"
+                checked={clickThroughPet}
+                onChange={(e) => onToggleClickThroughPet(e.target.checked)}
+                className="w-4 h-4 accent-[var(--accent)]"
+              />
+            </label>
+            <label className="flex items-center justify-between text-xs font-semibold text-ink cursor-pointer">
+              <span>Start PurrDesk when Windows turns on</span>
+              <input
+                type="checkbox"
+                checked={launchOnStartup}
+                onChange={(e) => onToggleLaunchOnStartup(e.target.checked)}
                 className="w-4 h-4 accent-[var(--accent)]"
               />
             </label>

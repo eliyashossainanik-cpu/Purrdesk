@@ -47,6 +47,8 @@ let isQuitting = false;
 let latestPetState = null;
 let petEnabled = true;
 let hideOnFullscreen = true;
+let clickThroughPet = false;
+let launchOnStartup = false;
 let hiddenForFullscreen = false;
 let fullscreenTimer = null;
 let cursorTimer = null;
@@ -239,18 +241,60 @@ function startLocalBridgeServer() {
   bridgeServer.listen(BRIDGE_PORT, '127.0.0.1');
 }
 
-function createPetWindow() {
-  if (petWin && !petWin.isDestroyed()) return;
+function getPetBoundsPath() {
+  return path.join(app.getPath('userData'), 'pet-bounds.json');
+}
+
+function loadSavedPetPosition(petW, petH) {
   const primaryDisplay = screen.getPrimaryDisplay();
   const { x, y, width, height } = primaryDisplay.workArea;
+  const fallback = { x: x + width - petW - 14, y: y + height - petH - 6 };
+  try {
+    const raw = fs.readFileSync(getPetBoundsPath(), 'utf8');
+    const saved = JSON.parse(raw);
+    if (Number.isFinite(saved?.x) && Number.isFinite(saved?.y)) {
+      const visibleOnAny = screen.getAllDisplays().some((d) => {
+        const wa = d.workArea;
+        return (
+          saved.x >= wa.x - 40 &&
+          saved.y >= wa.y - 40 &&
+          saved.x + petW * 0.4 <= wa.x + wa.width &&
+          saved.y + petH * 0.4 <= wa.y + wa.height
+        );
+      });
+      if (visibleOnAny) return { x: Math.round(saved.x), y: Math.round(saved.y) };
+    }
+  } catch {}
+  return fallback;
+}
+
+function savePetPosition() {
+  if (!petWin || petWin.isDestroyed()) return;
+  try {
+    const b = petWin.getBounds();
+    fs.writeFileSync(getPetBoundsPath(), JSON.stringify({ x: b.x, y: b.y }));
+  } catch {}
+}
+
+function applyClickThrough(enabled) {
+  clickThroughPet = Boolean(enabled);
+  if (petWin && !petWin.isDestroyed()) {
+    petWin.setIgnoreMouseEvents(clickThroughPet, { forward: true });
+  }
+  refreshTrayMenu();
+}
+
+function createPetWindow() {
+  if (petWin && !petWin.isDestroyed()) return;
   const petW = 360;
   const petH = 260;
+  const pos = loadSavedPetPosition(petW, petH);
 
   petWin = new BrowserWindow({
     width: petW,
     height: petH,
-    x: x + width - petW - 14,
-    y: y + height - petH - 6,
+    x: pos.x,
+    y: pos.y,
     transparent: true,
     frame: false,
     alwaysOnTop: true,
@@ -269,8 +313,17 @@ function createPetWindow() {
   });
 
   petWin.setAlwaysOnTop(true, 'screen-saver');
+  if (clickThroughPet) {
+    petWin.setIgnoreMouseEvents(true, { forward: true });
+  }
   petWin.loadFile(path.join(__dirname, '..', 'dist', 'index.html'), {
     query: { mode: 'pet' },
+  });
+
+  let moveSaveTimer = null;
+  petWin.on('move', () => {
+    if (moveSaveTimer) clearTimeout(moveSaveTimer);
+    moveSaveTimer = setTimeout(savePetPosition, 450);
   });
 
   petWin.webContents.on('did-finish-load', () => {
@@ -295,50 +348,82 @@ function showPetIfEnabled() {
   }
 }
 
+function refreshTrayMenu() {
+  if (!tray) return;
+  const contextMenu = Menu.buildFromTemplate([
+    {
+      label: 'Open PurrDesk',
+      click: () => {
+        if (mainWin && !mainWin.isDestroyed()) {
+          mainWin.show();
+          mainWin.restore();
+          mainWin.focus();
+        }
+      },
+    },
+    {
+      label: 'Start / Pause Focus',
+      click: () => {
+        if (mainWin && !mainWin.isDestroyed()) {
+          mainWin.webContents.send('purrdesk:petActionFromOverlay', 'toggle-timer');
+        }
+      },
+    },
+    {
+      label: guardState.active ? 'Focus Shield: ACTIVE' : 'Focus Shield: Idle',
+      enabled: false,
+    },
+    { type: 'separator' },
+    {
+      label: 'Show Floating Cat',
+      type: 'checkbox',
+      checked: petEnabled,
+      click: () => {
+        if (petEnabled) {
+          petEnabled = false;
+          if (petWin && !petWin.isDestroyed()) petWin.hide();
+        } else {
+          petEnabled = true;
+          showPetIfEnabled();
+        }
+        refreshTrayMenu();
+      },
+    },
+    {
+      label: 'Click-through Cat (Ghost Mode)',
+      type: 'checkbox',
+      checked: clickThroughPet,
+      click: () => {
+        applyClickThrough(!clickThroughPet);
+      },
+    },
+    {
+      label: 'Check for Updates',
+      click: () => {
+        void checkForUpdates(true);
+        if (mainWin && !mainWin.isDestroyed()) {
+          mainWin.show();
+          mainWin.focus();
+        }
+      },
+    },
+    { type: 'separator' },
+    {
+      label: 'Quit PurrDesk',
+      click: () => {
+        isQuitting = true;
+        app.quit();
+      },
+    },
+  ]);
+  tray.setContextMenu(contextMenu);
+}
+
 function createTray() {
   try {
     tray = new Tray(getIconPath());
     tray.setToolTip('PurrDesk — Desktop Cat & Focus Timer');
-    const contextMenu = Menu.buildFromTemplate([
-      {
-        label: 'Open PurrDesk',
-        click: () => {
-          if (mainWin && !mainWin.isDestroyed()) {
-            mainWin.show();
-            mainWin.focus();
-          }
-        },
-      },
-      {
-        label: 'Show / Hide Floating Cat',
-        click: () => {
-          if (petWin && !petWin.isDestroyed() && petWin.isVisible()) {
-            petEnabled = false;
-            petWin.hide();
-          } else {
-            petEnabled = true;
-            showPetIfEnabled();
-          }
-        },
-      },
-      {
-        label: 'Start / Pause Focus',
-        click: () => {
-          if (mainWin && !mainWin.isDestroyed()) {
-            mainWin.webContents.send('purrdesk:petActionFromOverlay', 'toggle-timer');
-          }
-        },
-      },
-      { type: 'separator' },
-      {
-        label: 'Quit PurrDesk',
-        click: () => {
-          isQuitting = true;
-          app.quit();
-        },
-      },
-    ]);
-    tray.setContextMenu(contextMenu);
+    refreshTrayMenu();
     tray.on('click', () => {
       if (mainWin && !mainWin.isDestroyed()) {
         if (mainWin.isVisible() && !mainWin.isMinimized()) {
@@ -407,6 +492,7 @@ ipcMain.handle('purrdesk:setGuardState', (_event, payload) => {
   const safeSites = Array.isArray(payload?.sites)
     ? payload.sites.map(sanitizeDomain).filter(Boolean).slice(0, 50)
     : [];
+  const prevActive = guardState.active;
   guardState = {
     active: Boolean(payload?.active),
     strict: Boolean(payload?.strict),
@@ -416,6 +502,9 @@ ipcMain.handle('purrdesk:setGuardState', (_event, payload) => {
     apps: safeApps,
   };
   syncGuardLoop();
+  if (prevActive !== guardState.active) {
+    refreshTrayMenu();
+  }
   return { ok: true, supported: process.platform === 'win32', count: safeApps.length };
 });
 
@@ -483,6 +572,17 @@ ipcMain.handle('purrdesk:syncState', (_event, payload) => {
   if (typeof payload?.hideOnFullscreen === 'boolean' && payload.hideOnFullscreen !== hideOnFullscreen) {
     hideOnFullscreen = payload.hideOnFullscreen;
     syncFullscreenLoop();
+  }
+  if (typeof payload?.clickThroughPet === 'boolean' && payload.clickThroughPet !== clickThroughPet) {
+    applyClickThrough(payload.clickThroughPet);
+  }
+  if (typeof payload?.launchOnStartup === 'boolean' && payload.launchOnStartup !== launchOnStartup) {
+    launchOnStartup = payload.launchOnStartup;
+    if (app.isPackaged && (process.platform === 'win32' || process.platform === 'darwin')) {
+      try {
+        app.setLoginItemSettings({ openAtLogin: launchOnStartup });
+      } catch {}
+    }
   }
   if (petWin && !petWin.isDestroyed()) {
     petWin.webContents.send('purrdesk:petState', payload);
@@ -851,7 +951,14 @@ ipcMain.handle('purrdesk:setAutoUpdate', (_event, enabled) => {
 });
 ipcMain.handle('purrdesk:installUpdate', () => {
   const filePath = updateState.downloadedFile;
-  if (!filePath || !filePath.endsWith('.exe') || !fs.existsSync(filePath)) {
+  const updatesDir = path.resolve(os.tmpdir(), 'purrdesk-updates');
+  const resolvedFile = filePath ? path.resolve(filePath) : '';
+  if (
+    !resolvedFile ||
+    !resolvedFile.startsWith(updatesDir + path.sep) ||
+    !resolvedFile.toLowerCase().endsWith('.exe') ||
+    !fs.existsSync(resolvedFile)
+  ) {
     return { ok: false, error: 'Downloaded update file not found.' };
   }
   if (process.platform !== 'win32') {
@@ -859,17 +966,70 @@ ipcMain.handle('purrdesk:installUpdate', () => {
   }
   try {
     isQuitting = true;
-    // NSIS one-click silent install upgrades in place & restarts PurrDesk
-    const args = /setup/i.test(path.basename(filePath)) ? ['/S'] : [];
-    const child = spawn(filePath, args, {
+    const portableTarget = process.env.PORTABLE_EXECUTABLE_FILE
+      ? path.resolve(process.env.PORTABLE_EXECUTABLE_FILE)
+      : '';
+    const isPortableRun = Boolean(portableTarget && fs.existsSync(portableTarget));
+    const currentExe = path.resolve(app.getPath('exe'));
+    const installedExe = path.join(
+      process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'),
+      'Programs',
+      'PurrDesk',
+      'PurrDesk.exe',
+    );
+    const launchAfter = isPortableRun
+      ? portableTarget
+      : fs.existsSync(installedExe)
+        ? installedExe
+        : currentExe;
+
+    // Pass paths strictly via environment variables (no string interpolation / zero quoting bugs)
+    const helperPath = path.join(updatesDir, 'purrdesk-apply-update.cmd');
+    const scriptLines = [
+      '@echo off',
+      'setlocal',
+      'timeout /t 2 /nobreak >nul',
+      'set /a TRIES=0',
+      ':waitloop',
+      'set /a TRIES+=1',
+      'tasklist /FI "IMAGENAME eq PurrDesk.exe" 2>nul | find /I "PurrDesk.exe" >nul',
+      'if not errorlevel 1 (',
+      '  if %TRIES% GEQ 12 taskkill /F /IM PurrDesk.exe >nul 2>&1',
+      '  if %TRIES% LSS 20 (',
+      '    timeout /t 1 /nobreak >nul',
+      '    goto waitloop',
+      '  )',
+      ')',
+      'if "%PD_PORTABLE%"=="1" (',
+      '  copy /Y "%PD_SRC%" "%PD_DEST%" >nul',
+      '  start "" "%PD_DEST%"',
+      ') else (',
+      '  start "" /wait "%PD_SRC%" /S',
+      '  timeout /t 1 /nobreak >nul',
+      '  if exist "%PD_LAUNCH%" start "" "%PD_LAUNCH%"',
+      ')',
+      'del "%~f0" >nul 2>&1',
+      '',
+    ];
+    fs.writeFileSync(helperPath, scriptLines.join('\r\n'), 'utf8');
+
+    const child = spawn('cmd.exe', ['/d', '/c', helperPath], {
       detached: true,
       stdio: 'ignore',
-      windowsHide: false,
+      windowsHide: true,
+      env: {
+        ...process.env,
+        PD_SRC: resolvedFile,
+        PD_DEST: isPortableRun ? portableTarget : resolvedFile,
+        PD_LAUNCH: launchAfter,
+        PD_PORTABLE: isPortableRun ? '1' : '0',
+      },
     });
     child.unref();
+
     setTimeout(() => {
-      app.quit();
-    }, 450);
+      app.exit(0);
+    }, 350);
     return { ok: true };
   } catch (err) {
     isQuitting = false;
@@ -909,6 +1069,9 @@ if (!gotSingleInstanceLock) {
   });
 
   app.whenReady().then(() => {
+    if (process.platform === 'win32') {
+      app.setAppUserModelId('com.purrdesk.app');
+    }
     startLocalBridgeServer();
     createMainWindow();
     createPetWindow();

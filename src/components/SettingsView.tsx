@@ -258,6 +258,24 @@ export function SettingsView({
               className="w-4 h-4 accent-[var(--accent)]"
             />
           </label>
+          <label className="flex items-center justify-between text-xs font-semibold text-ink-soft cursor-pointer">
+            <span>Click-through floating cat (clicks pass behind it)</span>
+            <input
+              type="checkbox"
+              checked={settings.clickThroughPet}
+              onChange={(e) => onUpdateSettings({ clickThroughPet: e.target.checked })}
+              className="w-4 h-4 accent-[var(--accent)]"
+            />
+          </label>
+          <label className="flex items-center justify-between text-xs font-semibold text-ink-soft cursor-pointer">
+            <span>Start PurrDesk automatically when Windows turns on</span>
+            <input
+              type="checkbox"
+              checked={settings.launchOnStartup}
+              onChange={(e) => onUpdateSettings({ launchOnStartup: e.target.checked })}
+              className="w-4 h-4 accent-[var(--accent)]"
+            />
+          </label>
           {petNote && (
             <p className="text-xs font-semibold text-accent" role="status">
               {petNote}

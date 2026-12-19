@@ -14,6 +14,8 @@ export interface PetSyncPayload {
   activeTaskTitle: string | null;
   showDesktopPet: boolean;
   hideOnFullscreen?: boolean;
+  clickThroughPet?: boolean;
+  launchOnStartup?: boolean;
   theme: string;
   purrOnPat: boolean;
 }

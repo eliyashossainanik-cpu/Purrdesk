@@ -87,6 +87,8 @@ export default function App() {
           loaded.settings?.onlySoundsDuringFocus ?? defaults.settings.onlySoundsDuringFocus,
         showDesktopPet: loaded.settings?.showDesktopPet ?? defaults.settings.showDesktopPet,
         hideOnFullscreen: loaded.settings?.hideOnFullscreen ?? defaults.settings.hideOnFullscreen,
+        clickThroughPet: loaded.settings?.clickThroughPet ?? defaults.settings.clickThroughPet,
+        launchOnStartup: loaded.settings?.launchOnStartup ?? defaults.settings.launchOnStartup,
         autoCheckUpdates: loaded.settings?.autoCheckUpdates ?? defaults.settings.autoCheckUpdates,
         theme: loaded.settings?.theme ?? defaults.settings.theme,
       },
@@ -212,6 +214,8 @@ export default function App() {
       activeTaskTitle: currentTask?.title ?? null,
       showDesktopPet: state.settings.showDesktopPet,
       hideOnFullscreen: state.settings.hideOnFullscreen,
+      clickThroughPet: state.settings.clickThroughPet,
+      launchOnStartup: state.settings.launchOnStartup,
       theme: state.settings.theme,
       purrOnPat: state.settings.purrOnPat,
     });
@@ -224,6 +228,8 @@ export default function App() {
     state.timerMode,
     state.settings.showDesktopPet,
     state.settings.hideOnFullscreen,
+    state.settings.clickThroughPet,
+    state.settings.launchOnStartup,
     state.settings.theme,
     state.settings.purrOnPat,
   ]);
@@ -917,11 +923,15 @@ export default function App() {
             onAddTask={handleAddTask}
             showDesktopPet={state.settings.showDesktopPet}
             hideOnFullscreen={state.settings.hideOnFullscreen}
+            clickThroughPet={state.settings.clickThroughPet}
+            launchOnStartup={state.settings.launchOnStartup}
             onToggleDesktopPet={(next) => {
               handleUpdateSettings({ showDesktopPet: next });
               if (isDesktopApp) void window.purrdeskDesktop?.setPetVisible(next);
             }}
             onToggleHideOnFullscreen={(next) => handleUpdateSettings({ hideOnFullscreen: next })}
+            onToggleClickThroughPet={(next) => handleUpdateSettings({ clickThroughPet: next })}
+            onToggleLaunchOnStartup={(next) => handleUpdateSettings({ launchOnStartup: next })}
           />
         )}
 

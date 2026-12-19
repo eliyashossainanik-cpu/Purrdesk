@@ -489,6 +489,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   onlySoundsDuringFocus: false,
   showDesktopPet: true,
   hideOnFullscreen: true,
+  clickThroughPet: false,
+  launchOnStartup: false,
   autoCheckUpdates: true,
   blockedSites: DEFAULT_BLOCKED_SITES,
   blockedApps: DEFAULT_BLOCKED_APPS,

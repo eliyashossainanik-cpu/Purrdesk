@@ -198,6 +198,8 @@ export interface AppSettings {
   onlySoundsDuringFocus: boolean;
   showDesktopPet: boolean;
   hideOnFullscreen: boolean;
+  clickThroughPet: boolean;
+  launchOnStartup: boolean;
   autoCheckUpdates: boolean;
   blockedSites: string[];
   blockedApps: string[];
