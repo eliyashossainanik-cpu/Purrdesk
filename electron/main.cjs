@@ -185,6 +185,7 @@ function startLocalBridgeServer() {
     }
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    res.setHeader('Access-Control-Allow-Private-Network', 'true');
     res.setHeader('Content-Type', 'application/json');
 
     if (req.method === 'OPTIONS') {
@@ -193,7 +194,9 @@ function startLocalBridgeServer() {
       return;
     }
 
-    if (req.method === 'GET' && req.url === '/status') {
+    const reqPath = (req.url || '/').split('?')[0];
+
+    if (req.method === 'GET' && reqPath === '/status') {
       res.writeHead(200);
       res.end(
         JSON.stringify({
@@ -207,7 +210,7 @@ function startLocalBridgeServer() {
       return;
     }
 
-    if (req.method === 'POST' && req.url === '/swat') {
+    if (req.method === 'POST' && reqPath === '/swat') {
       let body = '';
       req.on('data', (chunk) => {
         if (body.length < 2048) body += chunk;
@@ -875,23 +878,36 @@ function startCursorTrackingLoop() {
   }, 110);
 }
 
-app.whenReady().then(() => {
-  startLocalBridgeServer();
-  createMainWindow();
-  createPetWindow();
-  createTray();
-  syncFullscreenLoop();
-  startCursorTrackingLoop();
-  scheduleUpdateChecks();
-
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
-      createMainWindow();
-    } else if (mainWin) {
+const gotSingleInstanceLock = app.requestSingleInstanceLock();
+if (!gotSingleInstanceLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (mainWin && !mainWin.isDestroyed()) {
+      if (mainWin.isMinimized()) mainWin.restore();
       mainWin.show();
+      mainWin.focus();
     }
   });
-});
+
+  app.whenReady().then(() => {
+    startLocalBridgeServer();
+    createMainWindow();
+    createPetWindow();
+    createTray();
+    syncFullscreenLoop();
+    startCursorTrackingLoop();
+    scheduleUpdateChecks();
+
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) {
+        createMainWindow();
+      } else if (mainWin) {
+        mainWin.show();
+      }
+    });
+  });
+}
 
 app.on('before-quit', () => {
   isQuitting = true;

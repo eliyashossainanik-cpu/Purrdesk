@@ -112,7 +112,7 @@ export function buildBrowserExtensionFiles(
   const manifest: Record<string, unknown> = {
     manifest_version: 3,
     name: 'PurrDesk Focus Blocker',
-    version: '2.0.0',
+    version: '2.1.0',
     description:
       'Focus-only website blocker synced live with the PurrDesk desktop app (127.0.0.1). Built by Eliyas Hossain Anik.',
     permissions: [
@@ -144,6 +144,8 @@ export function buildBrowserExtensionFiles(
   const backgroundJs = `const BRIDGE = 'http://127.0.0.1:47321';
 const FALLBACK_SITES = ${JSON.stringify(cleanSites)};
 const lastNotify = new Map();
+let lastRulesKey = '';
+let failedSyncCount = 0;
 
 function normalize(domain) {
   return String(domain || '').trim().toLowerCase().replace(/^https?:\\/\\//, '').replace(/^www\\./, '').split('/')[0];
@@ -161,6 +163,10 @@ function matchBlocked(urlStr, sites) {
 }
 
 async function applyRules(active, sites) {
+  const key = active ? '1:' + sites.join(',') : '0';
+  if (key === lastRulesKey) return;
+  lastRulesKey = key;
+
   const existing = await chrome.declarativeNetRequest.getDynamicRules();
   const removeRuleIds = existing.map((r) => r.id);
   const addRules = active
@@ -184,7 +190,7 @@ async function applyRules(active, sites) {
 async function reportSwat(domain) {
   const now = Date.now();
   const prev = lastNotify.get(domain) || 0;
-  if (now - prev < 2000) return;
+  if (now - prev < 1800) return;
   lastNotify.set(domain, now);
   try {
     await fetch(BRIDGE + '/swat', {
@@ -195,14 +201,47 @@ async function reportSwat(domain) {
   } catch {}
 }
 
+async function swatTab(tabId, hit) {
+  await reportSwat(hit);
+  const { autoCloseTab } = await chrome.storage.local.get({ autoCloseTab: true });
+  if (autoCloseTab) {
+    chrome.tabs.remove(tabId).catch(() => {
+      const dest = chrome.runtime.getURL('blocked.html?site=' + encodeURIComponent(hit));
+      chrome.tabs.update(tabId, { url: dest }).catch(() => {});
+    });
+  } else {
+    const dest = chrome.runtime.getURL('blocked.html?site=' + encodeURIComponent(hit));
+    chrome.tabs.update(tabId, { url: dest }).catch(() => {});
+  }
+}
+
+// Immediately close or block already-open distracting tabs the instant Focus starts
+async function sweepOpenTabs(sites) {
+  if (!Array.isArray(sites) || sites.length === 0) return;
+  try {
+    const tabs = await chrome.tabs.query({});
+    for (const tab of tabs) {
+      if (!tab || typeof tab.id !== 'number') continue;
+      const targetUrl = tab.pendingUrl || tab.url || '';
+      if (!targetUrl || targetUrl.startsWith(chrome.runtime.getURL(''))) continue;
+      const hit = matchBlocked(targetUrl, sites);
+      if (hit) {
+        await swatTab(tab.id, hit);
+      }
+    }
+  } catch {}
+}
+
 async function syncWithDesktop() {
   try {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 900);
-    const res = await fetch(BRIDGE + '/status', { signal: controller.signal });
+    const timer = setTimeout(() => controller.abort(), 1800);
+    const res = await fetch(BRIDGE + '/status', { signal: controller.signal, cache: 'no-store' });
     clearTimeout(timer);
     if (!res.ok) throw new Error('bad status');
     const data = await res.json();
+    failedSyncCount = 0;
+
     const sites = Array.isArray(data.sites) && data.sites.length > 0
       ? Array.from(new Set(data.sites.map(normalize).filter(Boolean)))
       : FALLBACK_SITES;
@@ -216,8 +255,17 @@ async function syncWithDesktop() {
       sites,
     });
     await applyRules(active, sites);
+    if (active) {
+      await sweepOpenTabs(sites);
+    }
     return { connected: true, active, sites };
   } catch {
+    failedSyncCount += 1;
+    // Wait for 2 consecutive failed checks so a momentary hiccup never drops active Focus rules
+    if (failedSyncCount < 2) {
+      const cached = await chrome.storage.local.get({ connected: false, active: false, sites: FALLBACK_SITES });
+      return cached;
+    }
     // When PurrDesk desktop app is NOT running or not in Focus, DO NOT block anything!
     await chrome.storage.local.set({
       connected: false,
@@ -232,53 +280,51 @@ async function syncWithDesktop() {
 }
 
 async function guardTab(tabId, url) {
-  if (!url) return;
+  if (!url || url.startsWith(chrome.runtime.getURL(''))) return;
   const state = await syncWithDesktop();
   if (!state.active) return;
   const hit = matchBlocked(url, state.sites);
   if (hit) {
-    await reportSwat(hit);
-    const { autoCloseTab } = await chrome.storage.local.get({ autoCloseTab: true });
-    if (autoCloseTab) {
-      chrome.tabs.remove(tabId).catch(() => {
-        const dest = chrome.runtime.getURL('blocked.html?site=' + encodeURIComponent(hit));
-        chrome.tabs.update(tabId, { url: dest }).catch(() => {});
-      });
-    } else {
-      const dest = chrome.runtime.getURL('blocked.html?site=' + encodeURIComponent(hit));
-      chrome.tabs.update(tabId, { url: dest }).catch(() => {});
-    }
+    await swatTab(tabId, hit);
   }
 }
 
+function ensureAlarm() {
+  // Chrome MV3 requires periodInMinutes >= 0.5 (30 seconds)
+  chrome.alarms.create('purrdesk-sync', { periodInMinutes: 0.5 });
+}
+
 chrome.runtime.onInstalled.addListener(() => {
+  ensureAlarm();
   syncWithDesktop();
-  chrome.alarms.create('purrdesk-sync', { periodInMinutes: 0.25 });
 });
 
 chrome.runtime.onStartup.addListener(() => {
+  ensureAlarm();
   syncWithDesktop();
-  chrome.alarms.create('purrdesk-sync', { periodInMinutes: 0.25 });
 });
+
+ensureAlarm();
 
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === 'purrdesk-sync') syncWithDesktop();
 });
 
-// Fast 1.5s sync pulse while service worker is awake
+// Fast 1.2s sync pulse while service worker is awake
 setInterval(() => {
   syncWithDesktop();
-}, 1500);
+}, 1200);
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
-  const targetUrl = changeInfo.url || (changeInfo.status === 'loading' ? tab.url : '');
+  const targetUrl = changeInfo.url || tab.pendingUrl || (changeInfo.status === 'loading' || changeInfo.status === 'complete' ? tab.url : '');
   if (targetUrl) guardTab(tabId, targetUrl);
 });
 
 chrome.tabs.onActivated.addListener(async ({ tabId }) => {
   try {
     const tab = await chrome.tabs.get(tabId);
-    if (tab && tab.url) guardTab(tabId, tab.url);
+    const targetUrl = tab && (tab.pendingUrl || tab.url);
+    if (targetUrl) guardTab(tabId, targetUrl);
   } catch {}
 });
 
