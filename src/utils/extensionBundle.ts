@@ -112,7 +112,7 @@ export function buildBrowserExtensionFiles(
   const manifest: Record<string, unknown> = {
     manifest_version: 3,
     name: 'PurrDesk Focus Blocker',
-    version: '2.1.0',
+    version: '2.2.0',
     description:
       'Focus-only website blocker synced live with the PurrDesk desktop app (127.0.0.1). Built by Eliyas Hossain Anik.',
     permissions: [
@@ -193,11 +193,15 @@ async function reportSwat(domain) {
   if (now - prev < 1800) return;
   lastNotify.set(domain, now);
   try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 1000);
     await fetch(BRIDGE + '/swat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ site: domain }),
+      signal: controller.signal,
     });
+    clearTimeout(timer);
   } catch {}
 }
 
@@ -334,8 +338,8 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     return true;
   }
   if (msg && msg.type === 'swat-hit' && msg.site) {
-    reportSwat(normalize(msg.site));
-    sendResponse({ ok: true });
+    reportSwat(normalize(msg.site)).finally(() => sendResponse({ ok: true }));
+    return true;
   }
 });`;
 
@@ -386,11 +390,20 @@ function closeSelf() {
     }
   });
 }
-chrome.runtime.sendMessage({ type: 'swat-hit', site: site || 'distracting site' });
-chrome.storage.local.get({ autoCloseTab: true }, ({ autoCloseTab }) => {
-  if (autoCloseTab) {
-    setTimeout(closeSelf, 80);
-  }
+let closed = false;
+function finishClose() {
+  if (closed) return;
+  closed = true;
+  chrome.storage.local.get({ autoCloseTab: true }, ({ autoCloseTab }) => {
+    if (autoCloseTab) {
+      setTimeout(closeSelf, 30);
+    }
+  });
+}
+const fallbackTimer = setTimeout(finishClose, 750);
+chrome.runtime.sendMessage({ type: 'swat-hit', site: site || 'distracting site' }, () => {
+  clearTimeout(fallbackTimer);
+  finishClose();
 });
 document.getElementById('backBtn').addEventListener('click', closeSelf);`;
 
@@ -415,7 +428,7 @@ document.getElementById('backBtn').addEventListener('click', closeSelf);`;
 <body>
   <div class="head">
     ${includeIcon ? '<img src="icon128.png" alt="" />' : ''}
-    <h2>PurrDesk Shield v2.1</h2>
+    <h2>PurrDesk Shield v2.2</h2>
   </div>
   <div id="pill" class="pill idle">Checking desktop app...</div>
   <p id="status">Only blocks websites while your PurrDesk Focus timer is running.</p>
@@ -485,7 +498,7 @@ syncBtn.addEventListener('click', () => {
 
 chrome.runtime.sendMessage({ type: 'sync-now' }, () => render());`;
 
-  const readme = `PurrDesk Focus-Only Browser Blocker v2.1 (Chrome / Edge / Brave)
+  const readme = `PurrDesk Focus-Only Browser Blocker v2.2 (Chrome / Edge / Brave)
 =================================================================
 HOW IT WORKS:
 - Connects ONLY to your local PurrDesk.exe (http://127.0.0.1:47321 — zero internet!).
@@ -541,7 +554,7 @@ export async function downloadBrowserExtensionZip(blockedSites: string[]): Promi
   const url = URL.createObjectURL(zipBlob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = 'PurrDesk-Browser-Blocker-v2.1.zip';
+  a.download = 'PurrDesk-Browser-Blocker-v2.2.zip';
   document.body.appendChild(a);
   a.click();
   a.remove();

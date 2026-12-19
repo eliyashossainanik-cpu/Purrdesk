@@ -39,4 +39,14 @@ contextBridge.exposeInMainWorld('purrdeskDesktop', {
     ipcRenderer.on('purrdesk:cursorMove', listener);
     return () => ipcRenderer.removeListener('purrdesk:cursorMove', listener);
   },
+  onGlobalKeyTap: (callback) => {
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('purrdesk:globalKeyTap', listener);
+    return () => ipcRenderer.removeListener('purrdesk:globalKeyTap', listener);
+  },
+  onSwatStrike: (callback) => {
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('purrdesk:swatStrike', listener);
+    return () => ipcRenderer.removeListener('purrdesk:swatStrike', listener);
+  },
 });

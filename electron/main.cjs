@@ -40,6 +40,8 @@ const PROTECTED_PROCESSES = new Set([
 
 let mainWin = null;
 let petWin = null;
+let swatOverlayWin = null;
+let swatHideTimer = null;
 let tray = null;
 let bridgeServer = null;
 let guardTimer = null;
@@ -52,6 +54,8 @@ let launchOnStartup = false;
 let hiddenForFullscreen = false;
 let fullscreenTimer = null;
 let cursorTimer = null;
+let inputWatcher = null;
+let lastTapSide = 'left';
 let lastCursorSent = { x: 0, y: 0 };
 let autoUpdateEnabled = true;
 let updateTimer = null;
@@ -104,9 +108,63 @@ function sanitizeDomain(raw) {
   return cleaned || 'distracting site';
 }
 
+const COAT_COLORS = {
+  black: { body: '#1F1D1C', outline: '#12100F', pad: '#3B3432' },
+  ginger: { body: '#E38A3B', outline: '#8F4D1A', pad: '#E99B8E' },
+  'grey-tabby': { body: '#8E9499', outline: '#4D5358', pad: '#C8A3A3' },
+  tuxedo: { body: '#222124', outline: '#141316', pad: '#E2A6A6' },
+  white: { body: '#F7F4EE', outline: '#C5BCB0', pad: '#F2B8B8' },
+  siamese: { body: '#EFE2CD', outline: '#7A6150', pad: '#664F40' },
+  'russian-blue': { body: '#6E7F91', outline: '#3D4956', pad: '#797E8F' },
+  calico: { body: '#F8F3EA', outline: '#A59482', pad: '#ECAEAC' },
+  tortoiseshell: { body: '#2E241E', outline: '#1A1410', pad: '#5D463A' },
+  'fluffy-longhair': { body: '#88929B', outline: '#535C66', pad: '#C79F9F' },
+};
+
+function createSwatOverlayWindow() {
+  if (swatOverlayWin && !swatOverlayWin.isDestroyed()) return swatOverlayWin;
+  const disp = screen.getPrimaryDisplay();
+  swatOverlayWin = new BrowserWindow({
+    x: disp.bounds.x,
+    y: disp.bounds.y,
+    width: disp.bounds.width,
+    height: disp.bounds.height,
+    transparent: true,
+    frame: false,
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    resizable: false,
+    movable: false,
+    focusable: false,
+    hasShadow: false,
+    show: false,
+    webPreferences: {
+      nodeIntegration: false,
+      contextIsolation: true,
+      devTools: !app.isPackaged,
+      preload: path.join(__dirname, 'preload.cjs'),
+    },
+  });
+  swatOverlayWin.setIgnoreMouseEvents(true);
+  swatOverlayWin.setAlwaysOnTop(true, 'screen-saver');
+  swatOverlayWin.loadFile(path.join(__dirname, '..', 'dist', 'index.html'), {
+    query: { mode: 'swat' },
+  });
+  swatOverlayWin.on('closed', () => {
+    swatOverlayWin = null;
+  });
+  return swatOverlayWin;
+}
+
+function getCurrentCoatColors() {
+  const coatId = latestPetState && latestPetState.style && latestPetState.style.coat;
+  return COAT_COLORS[coatId] || COAT_COLORS.ginger;
+}
+
 function notifySwat(target, kind = 'site') {
   const payload = { target, kind, at: Date.now() };
-  if (Notification.isSupported()) {
+  // Keep OS toast only for background Windows desktop app kills — never cover the floating cat on browser tab swats!
+  if (kind === 'app' && Notification.isSupported()) {
     new Notification({
       title: 'PurrDesk Focus Shield',
       body: `Bap! Closed ${target} so you can stay focused.`,
@@ -115,7 +173,7 @@ function notifySwat(target, kind = 'site') {
   if (mainWin && !mainWin.isDestroyed()) {
     mainWin.webContents.send('purrdesk:appSwatted', payload);
   }
-  // Always pop the floating desktop cat overlay visibly to perform the paw swat!
+  // Ensure the floating desktop cat is visible in the corner when swatting
   if (petWin && !petWin.isDestroyed()) {
     if (!petWin.isVisible()) {
       petWin.showInactive();
@@ -123,6 +181,65 @@ function notifySwat(target, kind = 'site') {
     petWin.setAlwaysOnTop(true, 'screen-saver');
     petWin.webContents.send('purrdesk:appSwatted', payload);
   }
+
+  // Trigger the full-screen transparent stretching cat arm straight from shoulder to the browser tab bar
+  const overlay = createSwatOverlayWindow();
+  if (overlay && !overlay.isDestroyed()) {
+    const petBounds =
+      petWin && !petWin.isDestroyed()
+        ? petWin.getBounds()
+        : { ...loadSavedPetPosition(360, 260), width: 360, height: 260 };
+    const disp = screen.getDisplayMatching(petBounds) || screen.getPrimaryDisplay();
+    const wa = disp.workArea;
+    const toScreenX = wa.x + wa.width * 0.36;
+    const toScreenY = wa.y + 24;
+    const petCenterX = petBounds.x + petBounds.width * 0.5;
+    const shoulderRatioX = toScreenX >= petCenterX ? 0.55 : 0.43;
+    const fromX = Math.round(petBounds.x + petBounds.width * shoulderRatioX - disp.bounds.x);
+    const fromY = Math.round(petBounds.y + petBounds.height * 0.72 - disp.bounds.y);
+    const toX = Math.round(toScreenX - disp.bounds.x);
+    const toY = Math.round(toScreenY - disp.bounds.y);
+    const coat = getCurrentCoatColors();
+    const strikePayload = {
+      fromX,
+      fromY,
+      toX,
+      toY,
+      bodyColor: coat.body,
+      outlineColor: coat.outline,
+      padColor: coat.pad,
+      target,
+    };
+
+    const emitStrike = () => {
+      if (!overlay || overlay.isDestroyed()) return;
+      overlay.setBounds(disp.bounds);
+      overlay.setIgnoreMouseEvents(true);
+      overlay.showInactive();
+      overlay.setAlwaysOnTop(true, 'screen-saver');
+      overlay.webContents.send('purrdesk:swatStrike', strikePayload);
+    };
+
+    if (overlay.webContents.isLoading()) {
+      overlay.webContents.once('did-finish-load', emitStrike);
+    } else {
+      emitStrike();
+    }
+
+    if (swatHideTimer) clearTimeout(swatHideTimer);
+    swatHideTimer = setTimeout(() => {
+      if (swatOverlayWin && !swatOverlayWin.isDestroyed()) {
+        swatOverlayWin.hide();
+      }
+      swatHideTimer = null;
+    }, 760);
+  }
+
+  // Hold site swat promise until ~420ms so the paw slaps the distracting tab RIGHT as Chrome closes it
+  if (kind === 'site') {
+    return new Promise((resolve) => setTimeout(resolve, 420));
+  }
+  return Promise.resolve();
 }
 
 function checkBlockedWindowsApps() {
@@ -217,16 +334,17 @@ function startLocalBridgeServer() {
       req.on('data', (chunk) => {
         if (body.length < 2048) body += chunk;
       });
-      req.on('end', () => {
+      req.on('end', async () => {
+        let domain = 'distracting site';
         try {
           const parsed = JSON.parse(body || '{}');
-          const domain = sanitizeDomain(parsed.site);
-          notifySwat(domain, 'site');
+          domain = sanitizeDomain(parsed.site);
         } catch {
-          notifySwat('distracting site', 'site');
+          domain = 'distracting site';
         }
+        await notifySwat(domain, 'site');
         res.writeHead(200);
-        res.end(JSON.stringify({ ok: true }));
+        res.end(JSON.stringify({ ok: true, hit: true }));
       });
       return;
     }
@@ -1056,6 +1174,74 @@ function startCursorTrackingLoop() {
   }, 110);
 }
 
+// Privacy-safe Win32 GetLastInputInfo watcher: ONLY detects WHEN a key/click happens (never reads WHAT key you typed!)
+function startGlobalInputWatcher() {
+  if (process.platform !== 'win32' || inputWatcher) return;
+  const psScript = `
+Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public struct LASTINPUTINFO { public uint cbSize; public uint dwTime; }
+public struct POINT { public int X; public int Y; }
+public class PDInput {
+  [DllImport("user32.dll")] public static extern bool GetLastInputInfo(ref LASTINPUTINFO info);
+  [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT p);
+}
+"@
+$info = New-Object LASTINPUTINFO
+$info.cbSize = [uint32][System.Runtime.InteropServices.Marshal]::SizeOf($info)
+$pt = New-Object POINT
+[PDInput]::GetLastInputInfo([ref]$info) | Out-Null
+[PDInput]::GetCursorPos([ref]$pt) | Out-Null
+$prevTime = $info.dwTime
+$prevX = $pt.X
+$prevY = $pt.Y
+while ($true) {
+  Start-Sleep -Milliseconds 65
+  [PDInput]::GetLastInputInfo([ref]$info) | Out-Null
+  [PDInput]::GetCursorPos([ref]$pt) | Out-Null
+  if ($info.dwTime -ne $prevTime) {
+    $dx = [Math]::Abs($pt.X - $prevX)
+    $dy = [Math]::Abs($pt.Y - $prevY)
+    $prevTime = $info.dwTime
+    $prevX = $pt.X
+    $prevY = $pt.Y
+    if ($dx -le 2 -and $dy -le 2) {
+      [Console]::Out.WriteLine("1")
+      [Console]::Out.Flush()
+    }
+  }
+}
+`;
+  try {
+    inputWatcher = spawn(
+      'powershell',
+      ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', psScript],
+      { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] },
+    );
+    inputWatcher.stdout.on('data', (chunk) => {
+      const lines = String(chunk).trim().split(/\r?\n/).filter(Boolean);
+      if (lines.length === 0) return;
+      const side = lastTapSide === 'left' ? 'right' : 'left';
+      lastTapSide = side;
+      if (petWin && !petWin.isDestroyed() && petWin.isVisible()) {
+        petWin.webContents.send('purrdesk:globalKeyTap', { side });
+      }
+      if (mainWin && !mainWin.isDestroyed() && mainWin.isVisible()) {
+        mainWin.webContents.send('purrdesk:globalKeyTap', { side });
+      }
+    });
+    inputWatcher.on('exit', () => {
+      inputWatcher = null;
+    });
+    inputWatcher.on('error', () => {
+      inputWatcher = null;
+    });
+  } catch {
+    inputWatcher = null;
+  }
+}
+
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
 if (!gotSingleInstanceLock) {
   app.quit();
@@ -1075,9 +1261,11 @@ if (!gotSingleInstanceLock) {
     startLocalBridgeServer();
     createMainWindow();
     createPetWindow();
+    createSwatOverlayWindow();
     createTray();
     syncFullscreenLoop();
     startCursorTrackingLoop();
+    startGlobalInputWatcher();
     scheduleUpdateChecks();
 
     app.on('activate', () => {
@@ -1096,6 +1284,22 @@ app.on('before-quit', () => {
   if (fullscreenTimer) clearInterval(fullscreenTimer);
   if (cursorTimer) clearInterval(cursorTimer);
   if (updateTimer) clearInterval(updateTimer);
+  if (swatHideTimer) {
+    clearTimeout(swatHideTimer);
+    swatHideTimer = null;
+  }
+  if (swatOverlayWin && !swatOverlayWin.isDestroyed()) {
+    try {
+      swatOverlayWin.destroy();
+    } catch {}
+    swatOverlayWin = null;
+  }
+  if (inputWatcher) {
+    try {
+      inputWatcher.kill();
+    } catch {}
+    inputWatcher = null;
+  }
   if (bridgeServer) {
     try {
       bridgeServer.close();

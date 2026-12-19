@@ -28,7 +28,7 @@ test('buildBrowserExtensionFiles generates v2.0 Focus-only MV3 extension synced 
   };
 
   assert.equal(manifest.manifest_version, 3);
-  assert.equal(manifest.version, '2.1.0');
+  assert.equal(manifest.version, '2.2.0');
   assert.ok(manifest.permissions.includes('declarativeNetRequest'));
   assert.ok(manifest.permissions.includes('tabs'));
   assert.ok(manifest.permissions.includes('alarms'));
@@ -39,7 +39,7 @@ test('buildBrowserExtensionFiles generates v2.0 Focus-only MV3 extension synced 
   assert.ok(manifest.web_accessible_resources[0].resources.includes('blocked.js'));
   assert.equal(manifest.icons?.['128'], 'icon128.png');
 
-  // Verify Focus-only dynamic rule, open-tab sweep, valid alarm & paw-swat bridge wiring
+  // Verify Focus-only dynamic rule, open-tab sweep, valid alarm & synced paw-swat bridge wiring
   const bg = files['background.js'];
   assert.ok(bg.includes('http://127.0.0.1:47321'));
   assert.ok(bg.includes('updateDynamicRules'));
@@ -48,6 +48,14 @@ test('buildBrowserExtensionFiles generates v2.0 Focus-only MV3 extension synced 
   assert.ok(bg.includes('periodInMinutes: 0.5'));
   assert.ok(bg.includes('pendingUrl'));
   assert.ok(bg.includes("BRIDGE + '/swat'"));
+  assert.ok(bg.includes('AbortController'));
+  assert.ok(bg.includes('return true;'));
   assert.ok(bg.includes('youtube.com'));
   assert.ok(bg.includes('tiktok.com'));
+
+  // Verify blocked.js waits for swat-hit response (with fallback) before closing tab
+  const blockedJs = files['blocked.js'];
+  assert.ok(blockedJs.includes('swat-hit'));
+  assert.ok(blockedJs.includes('fallbackTimer'));
+  assert.ok(blockedJs.includes('finishClose'));
 });

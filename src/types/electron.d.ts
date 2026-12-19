@@ -6,6 +6,17 @@ export interface SwatEventPayload {
   at: number;
 }
 
+export interface SwatStrikePayload {
+  fromX: number;
+  fromY: number;
+  toX: number;
+  toY: number;
+  bodyColor: string;
+  outlineColor: string;
+  padColor: string;
+  target: string;
+}
+
 export interface PetSyncPayload {
   style: CatStyle;
   timerSeconds: number;
@@ -66,6 +77,8 @@ export interface PurrDeskDesktopAPI {
   onPetAction: (callback: (action: string) => void) => () => void;
   onUpdateStatus: (callback: (payload: UpdateStatusPayload) => void) => () => void;
   onCursorMove?: (callback: (pos: { x: number; y: number }) => void) => () => void;
+  onGlobalKeyTap?: (callback: (payload: { side: 'left' | 'right' }) => void) => () => void;
+  onSwatStrike?: (callback: (payload: SwatStrikePayload) => void) => () => void;
 }
 
 declare global {

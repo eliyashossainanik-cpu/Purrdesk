@@ -3,7 +3,6 @@ import { ExternalLink, EyeOff, GripHorizontal } from 'lucide-react';
 import { DEFAULT_STYLE } from '../data/catalog';
 import type { PetSyncPayload } from '../types/electron';
 import { audioEngine } from '../utils/audio';
-import { isFocusWorkMode } from '../utils/logic';
 import { CatStage } from './CatStage';
 
 const INITIAL_PET_STATE: PetSyncPayload = {
@@ -24,8 +23,7 @@ const AMBIENT_RIGHT_KEYS = ['y', 'u', 'i', 'o', 'p', 'h', 'j', 'k', 'l', 'n', 'm
 export function DesktopPetMode() {
   const [petState, setPetState] = useState<PetSyncPayload>(INITIAL_PET_STATE);
   const [isPatting, setIsPatting] = useState(false);
-  const [isSwatting, setIsSwatting] = useState(false);
-  const [swatTarget, setSwatTarget] = useState<string | null>(null);
+  const [swatLook, setSwatLook] = useState(false);
   const [lastKey, setLastKey] = useState<string | null>(null);
   const [lastKeySide, setLastKeySide] = useState<'left' | 'right' | null>(null);
   const [keyTick, setKeyTick] = useState(0);
@@ -43,49 +41,45 @@ export function DesktopPetMode() {
     const unsubState = api.onPetState((incoming) => {
       setPetState(incoming);
     });
-    const unsubSwat = api.onAppSwatted((payload) => {
-      setSwatTarget(payload.target);
-      setIsSwatting(true);
+    const unsubSwat = api.onAppSwatted(() => {
+      setSwatLook(true);
       audioEngine.playSwatBap();
       window.setTimeout(() => {
-        setIsSwatting(false);
-        setSwatTarget(null);
-      }, 2200);
+        setSwatLook(false);
+      }, 760);
     });
     const unsubCursor = api.onCursorMove?.((pos) => {
       setExternalCursor(pos);
     });
+    const unsubKeyTap = api.onGlobalKeyTap?.(({ side }) => {
+      const pool = side === 'left' ? AMBIENT_LEFT_KEYS : AMBIENT_RIGHT_KEYS;
+      const key = pool[Math.floor(Math.random() * pool.length)];
+      setLastKey(key);
+      setLastKeySide(side);
+      setKeyTick((t) => t + 1);
+    });
+
+    const onLocalKeyDown = (e: KeyboardEvent) => {
+      const k = e.key.toLowerCase();
+      setLastKey(k);
+      setLastKeySide(AMBIENT_LEFT_KEYS.includes(k) ? 'left' : 'right');
+      setKeyTick((t) => t + 1);
+    };
+    window.addEventListener('keydown', onLocalKeyDown);
 
     return () => {
       unsubState();
       unsubSwat();
       unsubCursor?.();
+      unsubKeyTap?.();
+      window.removeEventListener('keydown', onLocalKeyDown);
       document.documentElement.removeAttribute('data-pet');
     };
   }, []);
 
-  const isWorking = petState.timerRunning && isFocusWorkMode(petState.timerMode);
   const isNapping =
     (petState.timerMode === 'short-break' || petState.timerMode === 'long-break') &&
     petState.timerRunning;
-
-  // Ambient live keyboard tapping while Focus or Stopwatch is running so the floating cat stays lively!
-  useEffect(() => {
-    if (!isWorking || isPatting || isSwatting) return;
-    let nextSide: 'left' | 'right' = 'left';
-    const tap = () => {
-      const pool = nextSide === 'left' ? AMBIENT_LEFT_KEYS : AMBIENT_RIGHT_KEYS;
-      const key = pool[Math.floor(Math.random() * pool.length)];
-      setLastKey(key);
-      setLastKeySide(nextSide);
-      setKeyTick((t) => t + 1);
-      nextSide = nextSide === 'left' ? 'right' : 'left';
-    };
-    const id = window.setInterval(() => {
-      if (Math.random() > 0.28) tap();
-    }, 340);
-    return () => window.clearInterval(id);
-  }, [isWorking, isPatting, isSwatting]);
 
   const handleVirtualKey = useCallback((key: string) => {
     setLastKey(key);
@@ -146,13 +140,6 @@ export function DesktopPetMode() {
         </button>
       </div>
 
-      {/* Live Dramatic Focus Guard Swat Banner right on Desktop */}
-      {isSwatting && swatTarget && (
-        <div className="absolute top-8 left-1/2 -translate-x-1/2 z-40 rounded-xl bg-[#DF5D34] text-white px-3.5 py-2 text-xs font-bold shadow-xl border border-white/30 whitespace-nowrap animate-bap-burst">
-          Bap! Closed {swatTarget}
-        </div>
-      )}
-
       {/* Floating Cat + Live Typing Keyboard + Cursor-Tracking Mouse + Clock */}
       <div className="w-[440px] flex justify-center origin-bottom scale-[0.76] mb-1.5 pet-no-drag">
         <CatStage
@@ -169,8 +156,8 @@ export function DesktopPetMode() {
           onPatEnd={handlePatEnd}
           eyeTracking={true}
           typingAnimation={true}
-          isSwatting={isSwatting}
-          swatDomain={swatTarget}
+          isSwatting={false}
+          swatDomain={null}
           isNapping={isNapping}
           showStickyNote={Boolean(activeTask)}
           activeTask={activeTask}
@@ -181,7 +168,7 @@ export function DesktopPetMode() {
           onCompleteTask={() => void window.purrdeskDesktop?.sendPetAction('complete-task')}
           onAddTask={() => {}}
           onVirtualKeyPress={handleVirtualKey}
-          externalCursor={externalCursor}
+          externalCursor={swatLook ? { x: -0.45, y: -0.9 } : externalCursor}
           onMouseClick={handleMouseClick}
           compact
         />
