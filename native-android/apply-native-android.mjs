@@ -139,7 +139,7 @@ if (!appGradle.includes('PURRDESK_VERSION_CODE')) {
 
 fs.writeFileSync(appGradlePath, appGradle);
 
-// 4. Harden AndroidManifest.xml (allowBackup=false, fullBackupContent=false, usesCleartextTraffic=false)
+// 4. Harden AndroidManifest.xml (allowBackup=false, usesCleartextTraffic=false — both valid XML booleans)
 const manifestPath = path.join(androidDir, 'app', 'src', 'main', 'AndroidManifest.xml');
 let manifest = fs.readFileSync(manifestPath, 'utf8');
 
@@ -151,11 +151,6 @@ manifest = manifest.replace(/<application\b([^>]*)>/, (full, attrs) => {
   } else {
     updated += ' android:allowBackup="false"';
   }
-  if (/android:fullBackupContent=/.test(updated)) {
-    updated = updated.replace(/android:fullBackupContent="[^"]*"/, 'android:fullBackupContent="false"');
-  } else {
-    updated += ' android:fullBackupContent="false"';
-  }
   if (/android:usesCleartextTraffic=/.test(updated)) {
     updated = updated.replace(/android:usesCleartextTraffic="[^"]*"/, 'android:usesCleartextTraffic="false"');
   } else {
@@ -163,6 +158,8 @@ manifest = manifest.replace(/<application\b([^>]*)>/, (full, attrs) => {
   }
   // Never leave debuggable="true" on release builds
   updated = updated.replace(/\s*android:debuggable="[^"]*"/g, '');
+  // fullBackupContent is a @xml resource reference (NOT a boolean) — remove any invalid boolean value
+  updated = updated.replace(/\s*android:fullBackupContent="(?:true|false)"/g, '');
   return `<application${updated}>`;
 });
 
